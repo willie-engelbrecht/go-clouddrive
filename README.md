@@ -64,6 +64,35 @@ To add more storage, mount another host directory into the container (for
 example `-v /srv/disk2:/data/vol2:Z`) and add `/data/vol2` on the **Volumes**
 page. New uploads go to the active volume with the most free space.
 
+### Run with podman-compose (any host)
+
+`Dockerfile` builds a Debian-based image (`debian:latest`) that includes the
+client installers. `compose.yaml` runs it. On the host:
+
+```sh
+git clone https://github.com/willie-engelbrecht/go-clouddrive.git
+cd go-clouddrive
+cp .env.example .env        # MySQL, admin account, PUBLIC_URL=https://<this host>:8443
+podman-compose up -d --build
+```
+
+- The first build takes several minutes, because it compiles the Windows and
+  Linux clients.
+- The server listens on port 8443. Set `GOCD_PORT` to publish a different host
+  port. Open the port in the host firewall
+  (`sudo firewall-cmd --add-port=8443/tcp --permanent && sudo firewall-cmd --reload`).
+- Data, blobs and the TLS certificate live in the named volume `gocd-data`.
+- On first start the container creates a self-signed certificate for
+  `localhost`, the host in `PUBLIC_URL`, and any names or addresses in
+  `TLS_HOSTS` (comma-separated). To use your own certificate, put
+  `server.crt` and `server.key` in the volume's `tls/` folder before the first
+  start.
+- `DB_HOST` must be reachable from inside the container. For a MySQL server
+  on the same host, use the host's IP or `host.containers.internal`, not
+  `localhost`.
+- Update with `git pull && podman-compose up -d --build`. View logs with
+  `podman-compose logs -f`.
+
 ### Run without a container
 
 ```sh

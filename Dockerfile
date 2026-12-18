@@ -1,0 +1,45 @@
+# Go-CloudDrive server on Debian, including the client installers.
+# Used by compose.yaml:  podman-compose up -d --build
+# (deploy/Containerfile is the smaller distroless image that deploy/run-dev.sh uses.)
+
+FROM docker.io/library/golang:1.27 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocd-server ./cmd/server
+
+# Client installers served at /downloads/ (Windows exe and Fedora RPM).
+# Built on Fedora so the RPM matches Fedora's libraries.
+FROM registry.fedoraproject.org/fedora:45 AS clients
+RUN dnf install -y --setopt=install_weak_deps=False golang gcc mingw64-gcc rpm-build \
+      libX11-devel libXcursor-devel libXrandr-devel libXinerama-devel libXi-devel libXxf86vm-devel \
+      mesa-libGL-devel libxkbcommon-devel wayland-devel && dnf clean all
+ENV GOPROXY=https://proxy.golang.org,direct GOTOOLCHAIN=local
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/root/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    bash deploy/build-clients.sh /out/clients
+
+FROM docker.io/library/debian:latest
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates openssl \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 65532 --user-group --home-dir /data --shell /usr/sbin/nologin gocd \
+ && mkdir -p /data && chown gocd:gocd /data
+COPY --from=build /out/gocd-server /usr/local/bin/gocd-server
+COPY --from=clients /out/clients /usr/share/gocd/clients
+COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/gocd-entrypoint
+ENV LISTEN_ADDR=:8443 \
+    DEFAULT_VOLUME_PATH=/data/vol1 \
+    CLIENTS_DIR=/usr/share/gocd/clients \
+    TLS_CERT=/data/tls/server.crt \
+    TLS_KEY=/data/tls/server.key
+VOLUME ["/data"]
+EXPOSE 8443
+USER gocd
+HEALTHCHECK --interval=30s --timeout=6s --start-period=60s --retries=3 \
+  CMD ["/usr/local/bin/gocd-server", "-healthcheck", "-env", ""]
+ENTRYPOINT ["/usr/local/bin/gocd-entrypoint"]

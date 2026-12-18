@@ -1,0 +1,36 @@
+# Go-CloudDrive server for podman-compose (or docker compose).
+#
+#   cp .env.example .env      # MySQL credentials, admin account, PUBLIC_URL
+#   podman-compose up -d --build
+#
+# The admin UI is then at https://<this host>:8443/admin/ (GOCD_PORT changes
+# the host port). Data and the generated certificate live in the
+# "gocd-data" volume.
+services:
+  gocd-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: localhost/go-clouddrive:latest
+    env_file: .env
+    environment:
+      # Fixed paths inside the container; these win over the same keys in .env.
+      LISTEN_ADDR: ":8443"
+      DEFAULT_VOLUME_PATH: /data/vol1
+      CLIENTS_DIR: /usr/share/gocd/clients
+      TLS_CERT: /data/tls/server.crt
+      TLS_KEY: /data/tls/server.key
+    ports:
+      - "${GOCD_PORT:-8443}:8443"
+    volumes:
+      - gocd-data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/gocd-server", "-healthcheck", "-env", ""]
+      interval: 30s
+      timeout: 6s
+      start_period: 60s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  gocd-data:
