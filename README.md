@@ -102,8 +102,10 @@ podman-compose up -d --build
 - `DB_HOST` must be reachable from inside the container. For a MySQL server
   on the same host, use the host's IP or `host.containers.internal`, not
   `localhost`.
-- Update with `git pull && podman-compose up -d --build`. View logs with
-  `podman-compose logs -f`.
+- Update with `git pull && podman-compose down && podman-compose up -d --build`.
+  `down` is needed: podman-compose `up -d --build` builds the new image but
+  keeps the running container on the old one. Your data stays in the data
+  folder. View logs with `podman-compose logs -f`.
 
 ### Run without a container
 
