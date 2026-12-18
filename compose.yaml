@@ -7,9 +7,12 @@
 #   # or, when running podman as root:  sudo chown 65532:65532 /opt/go-clouddrive/data
 #   podman-compose up -d --build
 #
-# The admin UI is then at https://<this host>:8443/admin/. GOCD_PORT changes
-# the host port and GOCD_DATA_DIR the data folder (file blobs in vol1/, the
-# TLS certificate in tls/).
+# The admin UI is then at https://<this host>:8443/admin/. Settings, read from
+# .env (or the environment) so this file needs no local edits:
+#   GOCD_BIND      host address to listen on (default 0.0.0.0 = all)
+#   GOCD_PORT      host port (default 8443)
+#   GOCD_DATA_DIR  data folder (default /opt/go-clouddrive/data; file blobs
+#                  in vol1/, the TLS certificate in tls/)
 services:
   gocd-server:
     build:
@@ -25,7 +28,7 @@ services:
       TLS_CERT: /data/tls/server.crt
       TLS_KEY: /data/tls/server.key
     ports:
-      - "${GOCD_PORT:-8443}:8443"
+      - "${GOCD_BIND:-0.0.0.0}:${GOCD_PORT:-8443}:8443"
     volumes:
       - ${GOCD_DATA_DIR:-/opt/go-clouddrive/data}:/data:Z
     healthcheck:

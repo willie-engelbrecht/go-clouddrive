@@ -85,8 +85,10 @@ podman-compose up -d --build
 
 - The first build takes several minutes, because it compiles the Windows and
   Linux clients.
-- The server listens on port 8443. Set `GOCD_PORT` to publish a different host
-  port. Open the port in the host firewall
+- The server listens on port 8443 on all host addresses. Set `GOCD_BIND` in
+  `.env` to listen on one address only (for example `GOCD_BIND=100.108.27.102`),
+  and `GOCD_PORT` to use a different host port. Because these settings live in
+  `.env`, `compose.yaml` needs no local edits and `git pull` won't conflict. Open the port in the host firewall
   (`sudo firewall-cmd --add-port=8443/tcp --permanent && sudo firewall-cmd --reload`).
 - Data lives in `/opt/go-clouddrive/data` on the host. Set `GOCD_DATA_DIR`
   to use another folder, which needs the same ownership. Encrypted file blobs
