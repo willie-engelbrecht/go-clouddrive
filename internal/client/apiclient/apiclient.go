@@ -218,6 +218,40 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// ClientUpdate asks which client installer the server offers for goos;
+// nil when it offers none.
+func (c *Client) ClientUpdate(ctx context.Context, goos string) (*proto.ClientUpdate, error) {
+	req, err := c.newRequest(ctx, "GET", "/client-update?os="+url.QueryEscape(goos), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.send(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent {
+		return nil, nil
+	}
+	var u proto.ClientUpdate
+	return &u, json.NewDecoder(resp.Body).Decode(&u)
+}
+
+// DownloadInstaller opens a client installer from /downloads/. The caller
+// must close it.
+func (c *Client) DownloadInstaller(ctx context.Context, file string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.base+"/downloads/"+url.PathEscape(file), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Go-CloudDrive-client")
+	resp, err := c.send(req)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
 // Ping measures the round trip time of a minimal request.
 func (c *Client) Ping(ctx context.Context) (time.Duration, error) {
 	start := time.Now()

@@ -20,6 +20,7 @@ import (
 	"go-clouddrive/internal/client/core"
 	"go-clouddrive/internal/client/platform"
 	"go-clouddrive/internal/client/syncengine"
+	"go-clouddrive/internal/client/update"
 	"go-clouddrive/internal/shared/version"
 )
 
@@ -39,6 +40,7 @@ type App struct {
 	itPause   *fyne.MenuItem
 	itSyncNow *fyne.MenuItem
 	itAccount *fyne.MenuItem
+	itUpdate  *fyne.MenuItem // Linux: "Update available", once one is
 
 	mu       sync.Mutex
 	folder   string // the sync folder while syncing
@@ -80,6 +82,9 @@ func Run(cfgDir string, log *slog.Logger, show string) error {
 		}
 	}
 	fa.Lifecycle().SetOnStarted(func() {
+		// Tell an updating predecessor that this version is up (see package update).
+		os.WriteFile(filepath.Join(cfgDir, update.Marker), []byte(version.Version), 0o600)
+		go a.updateLoop()
 		a.updateStatus(c.Status())
 		if c.LoggedIn() {
 			go a.startSync()

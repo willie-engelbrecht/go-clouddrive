@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -23,7 +24,7 @@ func (a *App) showSettings() {
 		w.RequestFocus()
 		return
 	}
-	a.window("settings", "Settings – Go-CloudDrive", fyne.NewSize(560, 420), func(w fyne.Window) {
+	a.window("settings", "Settings – Go-CloudDrive", fyne.NewSize(560, 460), func(w fyne.Window) {
 		a.buildSettings(w)
 	})
 }
@@ -47,6 +48,11 @@ func (a *App) buildSettings(w fyne.Window) {
 	downSel.SetSelected(strconv.Itoa(cfg.DownloadWorkers))
 	autostart := widget.NewCheck("Start Go-CloudDrive when I sign in to this computer", nil)
 	autostart.SetChecked(platform.AutoStartEnabled())
+	updates := widget.NewCheck("Tell me when a new version is available", nil)
+	if runtime.GOOS == "windows" {
+		updates.Text = "Install new versions automatically"
+	}
+	updates.SetChecked(cfg.AutoUpdate)
 
 	msg := widget.NewLabel("")
 	msg.Wrapping = fyne.TextWrapWord
@@ -61,6 +67,7 @@ func (a *App) buildSettings(w fyne.Window) {
 		widget.NewFormItem("Parallel uploads", upSel),
 		widget.NewFormItem("Parallel downloads", downSel),
 		widget.NewFormItem("", autostart),
+		widget.NewFormItem("", updates),
 	)
 
 	save := widget.NewButton("Save", func() {
@@ -74,6 +81,7 @@ func (a *App) buildSettings(w fyne.Window) {
 		restart := newDir != cfg.SyncDir || up != cfg.UploadWorkers || down != cfg.DownloadWorkers
 		cfg.SyncDir, cfg.UploadWorkers, cfg.DownloadWorkers = newDir, up, down
 		cfg.AutoStart = autostart.Checked
+		cfg.AutoUpdate = updates.Checked
 		if err := cfg.Save(); err != nil {
 			msg.SetText("Could not save: " + err.Error())
 			return

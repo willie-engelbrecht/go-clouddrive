@@ -20,6 +20,7 @@ type Config struct {
 	UploadWorkers   int    `json:"upload_workers"`
 	DownloadWorkers int    `json:"download_workers"`
 	AutoStart       bool   `json:"auto_start"`
+	AutoUpdate      bool   `json:"auto_update"` // Windows: install new versions; Linux: say when one is available
 	Paused          bool   `json:"paused"`
 
 	dir string
@@ -45,7 +46,7 @@ func Load(dir string) (*Config, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	c := &Config{SyncDir: DefaultSyncDir(), UploadWorkers: 4, DownloadWorkers: 4, AutoStart: true, dir: dir}
+	c := &Config{SyncDir: DefaultSyncDir(), UploadWorkers: 4, DownloadWorkers: 4, AutoStart: true, AutoUpdate: true, dir: dir}
 	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil

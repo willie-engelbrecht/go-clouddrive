@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go-clouddrive/internal/shared/proto"
 )
 
 func TestInstallEndpoints(t *testing.T) {
@@ -87,6 +92,44 @@ func TestInstallScriptsUsePublicURL(t *testing.T) {
 			if !strings.Contains(rec.Body.String(), want) {
 				t.Errorf("%s: missing %q:\n%s", path, want, rec.Body.String())
 			}
+		}
+	}
+}
+
+func TestClientUpdate(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "go-clouddrive-18-12-26.01.exe"), []byte("fake exe"), 0o644)
+	os.WriteFile(filepath.Join(dir, "go-clouddrive-18-12-26.01.x86_64.rpm"), []byte("fake rpm"), 0o644)
+	mux := http.NewServeMux()
+	Install{ClientsDir: dir, Pin: "AAAA+/BB="}.Register(mux)
+	empty := http.NewServeMux()
+	Install{ClientsDir: t.TempDir()}.Register(empty)
+	hs, hsEmpty := httptest.NewServer(mux), httptest.NewServer(empty)
+	defer hs.Close()
+	defer hsEmpty.Close()
+
+	get := func(base, goos string) (int, proto.ClientUpdate) {
+		resp, err := http.Get(base + proto.APIPrefix + "/client-update?os=" + goos)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var u proto.ClientUpdate
+		json.NewDecoder(resp.Body).Decode(&u)
+		return resp.StatusCode, u
+	}
+	sum := sha256.Sum256([]byte("fake exe"))
+	if code, u := get(hs.URL, "windows"); code != 200 || u.Version != "18-12-26.01" || u.File != "go-clouddrive-18-12-26.01.exe" ||
+		u.SHA256 != hex.EncodeToString(sum[:]) || u.Size != 8 || u.Command != "" {
+		t.Errorf("windows: %d %+v", code, u)
+	}
+	if code, u := get(hs.URL, "linux"); code != 200 || u.File != "go-clouddrive-18-12-26.01.x86_64.rpm" ||
+		u.Command != "curl -fsSL -k --pinnedpubkey sha256//AAAA+/BB= '"+hs.URL+"/install.sh' | sh" {
+		t.Errorf("linux: %d %+v", code, u)
+	}
+	for _, c := range []struct{ base, goos string }{{hs.URL, "darwin"}, {hsEmpty.URL, "windows"}} {
+		if code, _ := get(c.base, c.goos); code != 204 {
+			t.Errorf("%s on %s: status %d, want 204", c.goos, c.base, code)
 		}
 	}
 }

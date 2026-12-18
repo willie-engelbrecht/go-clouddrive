@@ -19,6 +19,17 @@ const (
 	HeaderVersion      = "X-Gocd-Version" // client build, dd-mm-yy.nn
 )
 
+// ClientUpdate is the client installer a server offers for an OS
+// (GET /api/v1/client-update?os=windows|linux). Clients whose version
+// differs update to it.
+type ClientUpdate struct {
+	Version string `json:"version"` // dd-mm-yy.nn
+	File    string `json:"file"`    // download name, served at /downloads/<file>
+	SHA256  string `json:"sha256"`  // hex SHA-256 of the file
+	Size    int64  `json:"size"`
+	Command string `json:"command,omitempty"` // Linux: the shell command that installs it
+}
+
 type LoginRequest struct {
 	Username   string `json:"username"`
 	Token      string `json:"token"`

@@ -161,7 +161,7 @@ turn off verification. The Fedora script installs the RPM with `dnf`, which
 adds the app to the menu. The Windows script installs into
 `%LOCALAPPDATA%\Programs\GoCloudDrive` as `gocd.exe` (no admin rights; the
 name stays the same across updates, so autostart keeps working), adds a Start
-menu entry and starts the client. Run the same command again to update. Set
+menu entry and starts the client. Clients update themselves (see [Updates](#updates)); running the same command again also updates. Set
 `PUBLIC_URL` to the address other computers use, or the commands will point at
 `localhost`.
 
@@ -188,6 +188,34 @@ A plain `go build` is version `dev`. To set one:
 ```sh
 go build -ldflags "-X go-clouddrive/internal/shared/version.Version=18-12-26.01" ./cmd/server
 ```
+
+### Updates
+
+Clients keep themselves up to date. A minute after starting, and then every
+hour, a signed-in client asks the server which installer it has
+(`GET /api/v1/client-update?os=windows|linux`). If that version differs from
+its own, it updates; "differs" rather than "newer", so deploying an older
+build rolls clients back.
+
+- **Windows**: the client downloads the new exe next to itself, checks its
+  size and SHA-256, waits until no transfer is running, stops syncing,
+  renames itself to `gocd.exe.old`, puts the new exe in its place and starts
+  it. Once the new version is up it writes `update-ok` in the config folder
+  and deletes `gocd.exe.old`. If it does not come up within 30 seconds, the
+  old version is put back and started again, and that version is not tried
+  again. Only the installed copy
+  (`%LOCALAPPDATA%\Programs\GoCloudDrive\gocd.exe`) updates itself; `dev`
+  builds never do.
+- **Linux**: installing an RPM needs root, so the client shows
+  **Update available** in its tray menu with the command to run.
+
+Turn it off per computer in the client's **Settings** ("Install new
+versions automatically" / "Tell me when a new version is available").
+
+Auto-update means whoever controls the server can push client code, and a
+malicious client could leak the encryption key. File encryption protects
+your files from the server's storage, not from a server that ships its own
+clients. If that matters to you, turn automatic updates off.
 
 ### Build
 

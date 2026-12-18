@@ -5,9 +5,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -15,8 +17,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
+
+	"go-clouddrive/internal/shared/proto"
 )
 
 // Client installers. The files come from ClientsDir (see
@@ -88,6 +93,7 @@ func NewInstall(clientsDir, publicURL, certFile string) (Install, error) {
 
 func (in Install) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /downloads/{name}", in.download)
+	mux.HandleFunc("GET "+proto.APIPrefix+"/client-update", in.clientUpdate)
 	mux.HandleFunc("GET /install.sh", in.script(installSh))
 	mux.HandleFunc("GET /install.ps1", in.script(installPs1))
 }
@@ -102,6 +108,74 @@ func (in Install) download(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.NotFound(w, r)
+}
+
+// clientUpdate tells clients which installer is current for their OS; 204
+// when there is none.
+func (in Install) clientUpdate(w http.ResponseWriter, r *http.Request) {
+	f := winFile
+	if r.URL.Query().Get("os") == "linux" {
+		f = rpmFile
+	} else if r.URL.Query().Get("os") != "windows" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	name, st := in.current(f)
+	if st == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	sum, err := fileSHA256(filepath.Join(in.ClientsDir, name), st)
+	if err != nil {
+		http.Error(w, "cannot read installer", http.StatusInternalServerError)
+		return
+	}
+	u := proto.ClientUpdate{Version: strings.TrimSuffix(strings.TrimPrefix(name, f.Prefix), f.Suffix),
+		File: name, SHA256: sum, Size: st.Size()}
+	if f == rpmFile {
+		u.Command = in.linuxCommand(in.base(r))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(u)
+}
+
+var shaCache sync.Map // "path size mtime" -> hex SHA-256
+
+// fileSHA256 hashes an installer once per version of the file.
+func fileSHA256(path string, st fs.FileInfo) (string, error) {
+	key := fmt.Sprintf("%s %d %d", path, st.Size(), st.ModTime().UnixNano())
+	if v, ok := shaCache.Load(key); ok {
+		return v.(string), nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	shaCache.Store(key, sum)
+	return sum, nil
+}
+
+// base is the server address to put in install commands.
+func (in Install) base(r *http.Request) string {
+	if in.PublicURL != "" {
+		return in.PublicURL
+	}
+	return in.requestBase(r)
+}
+
+// linuxCommand is the command that installs the client on Fedora / RHEL.
+func (in Install) linuxCommand(base string) string {
+	tls := in.curlTLS()
+	if tls != "" {
+		tls += " "
+	}
+	return fmt.Sprintf("curl -fsSL %s'%s/install.sh' | sh", tls, base)
 }
 
 // curlTLS returns the curl options that make it trust this server: the public
@@ -201,10 +275,7 @@ type fileView struct {
 
 func (a *Admin) installPage(w http.ResponseWriter, r *http.Request) {
 	in := a.Install
-	base := in.PublicURL
-	if base == "" {
-		base = in.requestBase(r)
-	}
+	base := in.base(r)
 	var files []fileView
 	missing := false
 	for _, f := range clientFiles {
@@ -236,7 +307,7 @@ func (a *Admin) installPage(w http.ResponseWriter, r *http.Request) {
 		"Missing":     missing,
 		"ClientsDir":  in.ClientsDir,
 		"Fingerprint": strings.Join(fp, " "),
-		"Linux":       fmt.Sprintf("curl -fsSL %s'%s/install.sh' | sh", tls, base),
+		"Linux":       in.linuxCommand(base),
 		"WinPS": fmt.Sprintf(`curl.exe -fsSL %s-o "$env:TEMP\gocd-install.ps1" "%s/install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\gocd-install.ps1"`,
 			tls, base),
 		"WinCmd": fmt.Sprintf(`curl.exe -fsSL %s-o "%%TEMP%%\gocd-install.ps1" "%s/install.ps1" && powershell -NoProfile -ExecutionPolicy Bypass -File "%%TEMP%%\gocd-install.ps1"`,
