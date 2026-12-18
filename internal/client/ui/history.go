@@ -41,10 +41,10 @@ func (a *App) showHistory() {
 	}
 	var all, records []state.Record // records: the rows shown, filtered by the search box
 	headers := []string{"Time", "", "File", "Size", "Speed", "Duration", "Result"}
-	// File (column 2) takes the width the others leave; Result fits its
-	// longest text (see fitColumns). The others fit the longest they show.
+	// File (column 2) takes the width the others leave (see fitColumns). The
+	// others fit the longest text they show.
 	widths := []float32{textWidth("2006-01-02 15:04:05", false), 18, 0,
-		textWidth("1023.9 MB", false), textWidth("1023.9 MB/s", false), textWidth("59m59.999s", false), 0}
+		textWidth("1023.9 MB", false), textWidth("1023.9 MB/s", false), textWidth("59m59.999s", false), textWidth(resultText(state.Record{OK: true}), false)}
 
 	table := widget.NewTable(
 		func() (int, int) { return len(records), len(headers) },
@@ -93,17 +93,21 @@ func (a *App) showHistory() {
 		})
 	table.ShowHeaderRow = true
 	table.CreateHeader = func() fyne.CanvasObject {
-		return container.New(cellLayout{}, widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+		// With a theme of its own: the table does not pass its theme on to
+		// header cells it creates later.
+		return container.NewThemeOverride(container.New(cellLayout{},
+			widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})), tableText{})
 	}
 	table.UpdateHeader = func(id widget.TableCellID, o fyne.CanvasObject) {
 		if id.Col >= 0 {
-			o.(*fyne.Container).Objects[0].(*widget.Label).SetText(headers[id.Col])
+			o.(*container.ThemeOverride).Content.(*fyne.Container).Objects[0].(*widget.Label).SetText(headers[id.Col])
 		}
 	}
 	fit := &fitColumns{table: table, widths: widths}
 
 	summary := widget.NewLabel("")
-	totals := "" // summary of all records; the filter adds the match count
+	totals := ""  // summary of all records; the filter adds the match count
+	failure := "" // why the selected transfer failed, shown instead
 	search := widget.NewEntry()
 	search.SetPlaceHolder("Search files…")
 	filter := func() {
@@ -119,11 +123,19 @@ func (a *App) showHistory() {
 			}
 			summary.SetText(fmt.Sprintf("%d matching · %s", len(records), totals))
 		}
-		fit.result = resultWidth(records)
-		fit.apply()
+		if failure != "" {
+			summary.SetText(failure)
+		}
 		table.Refresh()
 	}
-	search.OnChanged = func(string) { filter() }
+	table.OnSelected = func(id widget.TableCellID) {
+		failure = ""
+		if id.Row >= 0 && id.Row < len(records) && !records[id.Row].OK {
+			failure = records[id.Row].Path + ": " + records[id.Row].Err
+		}
+		filter()
+	}
+	search.OnChanged = func(string) { failure = ""; filter() }
 	load := func() {
 		all = a.c.State.History(2000)
 		var up, down int64
@@ -150,6 +162,7 @@ func (a *App) showHistory() {
 		clear := widget.NewButton("Clear history", func() {
 			a.confirm("Clear history", "Delete the transfer history on this computer?", func() {
 				a.c.State.ClearHistory()
+				failure = ""
 				load()
 			})
 		})
@@ -204,22 +217,7 @@ func resultText(r state.Record) string {
 	if r.OK {
 		return "✓ Verified"
 	}
-	return "✗ " + r.Err
-}
-
-// resultWidth is the width the Result column needs for its longest text,
-// capped so a long error does not squeeze the file names.
-func resultWidth(records []state.Record) float32 {
-	w := textWidth("Result", true)
-	seen := map[string]bool{}
-	for _, r := range records {
-		t := resultText(r)
-		if !seen[t] {
-			seen[t] = true
-			w = max(w, textWidth(t, false))
-		}
-	}
-	return min(w, 280)
+	return "✗ Failed" // selecting the row shows why
 }
 
 // textWidth is the width of a table cell that shows s in full.
@@ -228,24 +226,23 @@ func textWidth(s string, bold bool) float32 {
 }
 
 // fitColumns lays out the history table over the full width: the File
-// column gets whatever the fixed columns and Result leave.
+// column gets whatever the others leave. It only acts when the window width
+// changes, so widths the user drags stay.
 type fitColumns struct {
 	table  *widget.Table
-	widths []float32 // fixed widths; 0 for File and Result
-	result float32
-	width  float32 // the table's current width
+	widths []float32 // fixed widths; 0 for File
+	width  float32   // the table's current width
 }
 
 func (f *fitColumns) apply() {
 	// Columns are a padding apart; leave room for the vertical scroll bar.
-	used := f.result + float32(len(f.widths))*theme.Padding() + theme.ScrollBarSize()
+	used := float32(len(f.widths))*theme.Padding() + theme.ScrollBarSize()
 	for i, w := range f.widths {
-		if i != 2 && i != 6 {
+		if i != 2 {
 			f.table.SetColumnWidth(i, w)
 			used += w
 		}
 	}
-	f.table.SetColumnWidth(6, f.result)
 	f.table.SetColumnWidth(2, max(200, f.width-used))
 }
 
