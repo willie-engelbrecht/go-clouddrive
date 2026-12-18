@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Go-CloudDrive</title>
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="alternate icon" href="/static/favicon.ico">
+<link rel="icon" href="/static/favicon.svg?v={{assetVersion}}" type="image/svg+xml">
+<link rel="alternate icon" href="/static/favicon.ico?v={{assetVersion}}">
 <link rel="stylesheet" href="/static/app.css?v={{assetVersion}}">
 </head>
 <body class="login">
 <form class="card" method="post" action="/admin/login">
-  <h1><img src="/static/favicon.svg" alt="">Go-CloudDrive</h1>
+  <h1><img src="/static/favicon.svg?v={{assetVersion}}" alt="">Go-CloudDrive</h1>
   <p class="muted">Administration</p>
   {{with .FlashErr}}<div class="flash err">{{.}}</div>{{end}}
   <label>Username<input name="username" autocomplete="username" required autofocus></label>

@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Go-CloudDrive</title>
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="alternate icon" href="/static/favicon.ico">
-<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="icon" href="/static/favicon.svg?v={{assetVersion}}" type="image/svg+xml">
+<link rel="alternate icon" href="/static/favicon.ico?v={{assetVersion}}">
+<link rel="apple-touch-icon" href="/static/icon-192.png?v={{assetVersion}}">
 <link rel="stylesheet" href="/static/app.css?v={{assetVersion}}">
 </head>
 <body>
 <div class="shell">
   <aside class="side">
-    <div class="logo"><img src="/static/favicon.svg" alt="">Go-CloudDrive</div>
+    <div class="logo"><img src="/static/favicon.svg?v={{assetVersion}}" alt="">Go-CloudDrive</div>
     <nav>
       <a href="/admin/" {{if eq .Nav "dash"}}class="on"{{end}}>Dashboard</a>
       <a href="/admin/users" {{if eq .Nav "users"}}class="on"{{end}}>Users</a>
