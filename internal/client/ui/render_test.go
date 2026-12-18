@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -89,6 +90,8 @@ func TestRenderWindows(t *testing.T) {
 			for _, c := range v.Objects {
 				walk(c)
 			}
+		case *container.ThemeOverride:
+			walk(v.Content)
 		}
 	}
 	walk(a.windows["history"].Content())

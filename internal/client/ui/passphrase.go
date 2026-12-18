@@ -90,6 +90,7 @@ func (a *App) showChangePassphrase(reason string, reencrypt bool) {
 	)
 	w.SetContent(container.NewPadded(container.NewVBox(info, form, reenc, hint, progress, msg,
 		container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), change))))
+	fitHeight(w, 500)
 	w.CenterOnScreen()
 	w.Show()
 	w.Canvas().Focus(pass)

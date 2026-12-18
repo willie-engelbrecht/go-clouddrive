@@ -101,6 +101,7 @@ func (a *App) showLogin() {
 		errLabel,
 		container.NewHBox(layoutSpacer(), signIn),
 	)))
+	fitHeight(w, 460)
 	w.Canvas().Focus(server)
 }
 

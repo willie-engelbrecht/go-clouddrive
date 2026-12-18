@@ -106,4 +106,5 @@ func (a *App) buildSettings(w fyne.Window) {
 	note.Wrapping = fyne.TextWrapWord
 	w.SetContent(container.NewPadded(container.NewVBox(form, note, msg,
 		container.NewHBox(passBtn, layoutSpacer(), widget.NewButton("Close", func() { a.visible["settings"] = false; w.Hide() }), save))))
+	fitHeight(w, 560)
 }

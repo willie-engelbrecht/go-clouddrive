@@ -146,11 +146,11 @@ func (a *App) showHistory() {
 				load()
 			})
 		})
-		w.SetContent(container.NewBorder(
+		w.SetContent(container.NewThemeOverride(container.NewBorder(
 			container.NewPadded(container.NewVBox(
 				container.NewBorder(nil, nil, nil, container.NewHBox(refresh, clear), search),
 				summary)),
-			nil, nil, nil, table))
+			nil, nil, nil, table), smallText{}))
 	})
 	load()
 	// Refresh while the window is visible.

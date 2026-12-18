@@ -63,6 +63,25 @@ func (blueTheme) Font(s fyne.TextStyle) fyne.Resource     { return theme.Default
 func (blueTheme) Icon(n fyne.ThemeIconName) fyne.Resource { return theme.DefaultTheme().Icon(n) }
 func (blueTheme) Size(n fyne.ThemeSizeName) float32       { return theme.DefaultTheme().Size(n) }
 
+// smallText is blueTheme with smaller text, for dense windows.
+type smallText struct{ blueTheme }
+
+func (t smallText) Size(n fyne.ThemeSizeName) float32 {
+	if n == theme.SizeNameText {
+		return 12 // default 14
+	}
+	return t.blueTheme.Size(n)
+}
+
+// fitHeight makes a window exactly as tall as its content at the given
+// width, and fixed, so no empty space shows below the buttons. It lays the
+// content out at that width first, so wrapped labels count their lines.
+func fitHeight(w fyne.Window, width float32) {
+	w.Resize(fyne.NewSize(width, w.Content().MinSize().Height))
+	w.Resize(fyne.NewSize(width, w.Content().MinSize().Height))
+	w.SetFixedSize(true)
+}
+
 // variantIndex is 1 in dark mode, for picking series colours.
 func variantIndex() int {
 	if fyne.CurrentApp().Settings().ThemeVariant() == theme.VariantDark {
