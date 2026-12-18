@@ -435,11 +435,20 @@ func (e *Engine) eventsLoop() {
 func (e *Engine) pingLoop() {
 	t := time.NewTicker(2 * time.Second) // frequent enough for a live latency chart
 	defer t.Stop()
+	failed := false
 	for {
 		ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
 		rtt, err := e.api.Ping(ctx)
 		cancel()
-		if err == nil {
+		switch {
+		case err != nil:
+			failed = true
+		case failed:
+			// The first answer after the server was unreachable (e.g. it
+			// restarted) is slow for reasons other than the connection:
+			// leave it out of the latency chart.
+			failed = false
+		default:
 			e.stats.Latency.Add(time.Now(), float64(rtt.Microseconds())/1000)
 		}
 		select {

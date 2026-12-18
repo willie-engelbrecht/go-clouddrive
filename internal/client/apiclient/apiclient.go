@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
@@ -253,8 +254,11 @@ func (c *Client) DownloadInstaller(ctx context.Context, file string) (io.ReadClo
 }
 
 // Ping measures the round trip time of a minimal request.
+// Timing starts once a connection is ready, so connecting (TCP and TLS
+// handshakes after a reconnect) does not count as latency.
 func (c *Client) Ping(ctx context.Context) (time.Duration, error) {
 	start := time.Now()
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { start = time.Now() }})
 	err := c.doJSON(ctx, "GET", "/ping", nil, nil)
 	return time.Since(start), err
 }

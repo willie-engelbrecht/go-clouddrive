@@ -68,7 +68,7 @@ type smallText struct{ blueTheme }
 
 func (t smallText) Size(n fyne.ThemeSizeName) float32 {
 	if n == theme.SizeNameText {
-		return 12 // default 14
+		return 10 // default 14
 	}
 	return t.blueTheme.Size(n)
 }
