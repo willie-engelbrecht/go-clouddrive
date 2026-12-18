@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go-clouddrive/internal/client/apiclient"
@@ -84,6 +85,7 @@ type Engine struct {
 	locks  *keyLocks
 	opts   Options
 	cf     *cloudfiles.Provider // Explorer status icons; nil when unavailable
+	ran    atomic.Int64         // operations run so far; statusLoop marks the tree after new ones
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -278,6 +280,7 @@ func (e *Engine) worker(kind opKind) {
 }
 
 func (e *Engine) run(o *op) {
+	defer e.ran.Add(1)
 	unlock := e.locks.lock(o.sp.lockKey(o.path))
 	var err error
 	if o.kind == opPush {
@@ -610,7 +613,7 @@ func (e *Engine) Status() Status {
 
 func (e *Engine) statusLoop() {
 	var last Status
-	busy := true // so the first idle moment marks the whole tree
+	marked := int64(-1) // e.ran when the tree was last marked; -1 so the first idle moment marks it
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -625,10 +628,14 @@ func (e *Engine) statusLoop() {
 			e.opts.OnStatus(s)
 		}
 		last = s
-		wasBusy := busy
-		busy = s.Queued+s.Running > 0
-		if wasBusy && !busy {
-			e.markAll()
+		// Mark the tree when idle after operations ran. Counting them (rather
+		// than watching for busy -> idle) also catches work that started and
+		// finished between two checks.
+		if s.Queued+s.Running == 0 {
+			if n := e.ran.Load(); n != marked {
+				marked = n
+				e.markAll()
+			}
 		}
 		time.Sleep(250 * time.Millisecond) // throttle
 	}
