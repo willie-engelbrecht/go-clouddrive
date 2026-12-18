@@ -24,9 +24,9 @@
       <td>{{.Username}}</td><td>{{.Name}}</td><td class="mono">{{.Prefix}}…</td>
       <td>{{datetime .CreatedAt}}</td>
       <td>{{if .LastUsed.Valid}}{{datetime .LastUsed.Time}}{{else}}<span class="muted">never</span>{{end}}</td>
-      <td>{{if .Revoked}}<span class="badge bad">revoked</span>{{else}}<span class="badge good">valid</span>{{end}}</td>
-      <td>{{if not .Revoked}}<form method="post" action="/admin/tokens/{{.ID}}/revoke" class="inline">
-        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Revoke</button></form>{{end}}</td>
+      <td><span class="badge good">valid</span></td>
+      <td><form method="post" action="/admin/tokens/{{.ID}}/revoke" class="inline">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Revoke</button></form></td>
     </tr>
     {{else}}<tr><td colspan="7" class="muted">No tokens yet.</td></tr>{{end}}
     </tbody>

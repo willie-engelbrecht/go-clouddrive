@@ -3,7 +3,7 @@
 <form method="get" action="/admin/" class="row filter" id="filter">
   <label>Device<select name="device" id="device">
     <option value="">All devices</option>
-    {{range .Data.Devices}}<option value="{{.ID}}" {{if and $dev (eq .ID $dev.ID)}}selected{{end}}>{{.Name}} ({{.Username}}){{if .Revoked}} – revoked{{end}}</option>{{end}}
+    {{range .Data.Devices}}<option value="{{.ID}}" {{if and $dev (eq .ID $dev.ID)}}selected{{end}}>{{.Name}} ({{.Username}})</option>{{end}}
   </select></label>
   <input type="hidden" name="range" id="range-field">
 </form>

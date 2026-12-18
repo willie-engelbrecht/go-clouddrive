@@ -231,9 +231,10 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name string) (str
 	return secret, err
 }
 
+// ListTokens returns the tokens that are not revoked.
 func (s *Store) ListTokens(ctx context.Context) ([]Token, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT t.id, t.user_id, u.username, t.name, t.prefix, t.created_at, t.last_used, t.revoked
-		FROM tokens t JOIN users u ON u.id=t.user_id ORDER BY t.created_at DESC`)
+		FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.revoked=0 ORDER BY t.created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -293,9 +294,11 @@ func (s *Store) CreateDevice(ctx context.Context, userID int64, name, os, ip, ve
 	return res.LastInsertId()
 }
 
+// ListDevices returns the devices that are not revoked. Revoked ones stay in
+// the database so transfer history keeps their names.
 func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT d.id, d.user_id, u.username, d.name, d.os, d.created_at, d.last_seen, d.last_ip, d.latency_ms, d.revoked, d.client_version
-		FROM devices d JOIN users u ON u.id=d.user_id ORDER BY d.revoked, d.last_seen DESC`)
+		FROM devices d JOIN users u ON u.id=d.user_id WHERE d.revoked=0 ORDER BY d.last_seen DESC`)
 	if err != nil {
 		return nil, err
 	}
