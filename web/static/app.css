@@ -1,6 +1,10 @@
 /* Go-CloudDrive admin theme (blue) */
 :root {
   color-scheme: light;
+  --up-1: #e6f0fd;   /* transfer rows: uploads blue, downloads orange, alternating */
+  --up-2: #d3e4fa;
+  --down-1: #fef0e5;
+  --down-2: #fcdfc8;
   --brand-900: #0d47a1;
   --brand-700: #1565c0;
   --brand-600: #1e6fd9;
@@ -23,6 +27,10 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
+    --up-1: #13233b;
+    --up-2: #1a2f4f;
+    --down-1: #2f2117;
+    --down-2: #3d2a1c;
     --brand-100: #16294a;
     --brand-50:  #111d33;
     --surface-0: #0e131b;
@@ -114,3 +122,20 @@ form.inline { display: inline; }
 .login label { display: block; margin-bottom: 12px; font-size: 13px; color: var(--text-secondary); }
 .login input { width: 100%; margin-top: 4px; }
 .login button { width: 100%; padding: 9px; }
+
+/* Transfers page */
+.xfer-bar { justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.xfer-bar p { margin: 0; }
+.xfer-bar input { width: 280px; }
+.xfers { table-layout: fixed; min-width: 1050px; }
+.xfers .c-time { width: 165px; }
+.xfers .c-user { width: 100px; }
+.xfers .c-dev { width: 190px; }
+.xfers .c-dir { width: 110px; }
+.xfers .c-num { width: 95px; }
+.xfers .c-res { width: 80px; }
+.xfers td { padding: 4px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xfers tr.up:nth-child(odd) td { background: var(--up-1); }
+.xfers tr.up:nth-child(even) td { background: var(--up-2); }
+.xfers tr.down:nth-child(odd) td { background: var(--down-1); }
+.xfers tr.down:nth-child(even) td { background: var(--down-2); }

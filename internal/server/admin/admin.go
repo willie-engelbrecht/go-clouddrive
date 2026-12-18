@@ -16,7 +16,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,7 +24,6 @@ import (
 	"go-clouddrive/internal/server/db"
 	"go-clouddrive/internal/server/metrics"
 	"go-clouddrive/internal/server/storage"
-	"go-clouddrive/internal/shared/proto"
 	"go-clouddrive/internal/shared/version"
 	"go-clouddrive/web"
 )
@@ -59,7 +57,6 @@ var funcs = template.FuncMap{
 	"bytes":        HumanBytes,
 	"date":         func(t time.Time) string { return t.Local().Format("2006-01-02") },
 	"datetime":     func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") },
-	"msdate":       func(ms int64) string { return time.UnixMilli(ms).Local().Format("2006-01-02 15:04") },
 	"ago":          ago,
 	"online":       func(t sql.NullTime) bool { return t.Valid && time.Since(t.Time) < 2*time.Minute },
 	"pct": func(a, b int64) float64 {
@@ -68,8 +65,7 @@ var funcs = template.FuncMap{
 		}
 		return math.Min(100, math.Round(float64(a)*1000/float64(b))/10)
 	},
-	"gb":   func(b int64) string { return strconv.FormatFloat(float64(b)/(1<<30), 'f', -1, 64) },
-	"base": path.Base,
+	"gb": func(b int64) string { return strconv.FormatFloat(float64(b)/(1<<30), 'f', -1, 64) },
 	"speed": func(b, ms int64) string {
 		if ms <= 0 {
 			return "–"
@@ -95,7 +91,7 @@ var assetVersion = func() string {
 
 func New(store *db.Store, m *metrics.Metrics, secure bool, inst Install) (*Admin, error) {
 	a := &Admin{Store: store, Metrics: m, SecureTLS: secure, Install: inst, pages: map[string]*template.Template{}}
-	for _, name := range []string{"dashboard", "users", "tokens", "devices", "volumes", "files", "transfers", "install"} {
+	for _, name := range []string{"dashboard", "users", "tokens", "devices", "volumes", "transfers", "install"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -134,7 +130,6 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/volumes", a.auth(a.createVolume))
 	mux.HandleFunc("POST /admin/volumes/{id}", a.auth(a.updateVolume))
 	mux.HandleFunc("POST /admin/volumes/{id}/delete", a.auth(a.deleteVolume))
-	mux.HandleFunc("GET /admin/files", a.auth(a.files))
 	mux.HandleFunc("GET /admin/transfers", a.auth(a.transfers))
 	mux.HandleFunc("GET /admin/install", a.auth(a.installPage))
 	a.Install.Register(mux)
@@ -688,43 +683,12 @@ func (a *Admin) deleteVolume(w http.ResponseWriter, r *http.Request) {
 	back(w, r, "/admin/volumes", err, "Volume removed.")
 }
 
-type crumb struct{ Name, Path string }
-
-func (a *Admin) files(w http.ResponseWriter, r *http.Request) {
-	us, err := a.Store.ListUsers(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	uid, _ := strconv.ParseInt(r.URL.Query().Get("user"), 10, 64)
-	if uid == 0 && len(us) > 0 {
-		uid = us[0].ID
-	}
-	dir, _ := proto.CleanPath(r.URL.Query().Get("dir"))
-	var entries []proto.FileEntry
-	if sid, err := a.Store.PersonalSpace(r.Context(), uid); err == nil {
-		entries, err = a.Store.ListFiles(r.Context(), sid, dir)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	}
-	var crumbs []crumb
-	if dir != "" {
-		acc := ""
-		for _, part := range strings.Split(dir, "/") {
-			acc = strings.TrimPrefix(acc+"/"+part, "/")
-			crumbs = append(crumbs, crumb{part, acc})
-		}
-	}
-	a.render(w, r, "files", "Files", map[string]any{"Users": us, "UserID": uid, "Entries": entries, "Crumbs": crumbs})
-}
-
 func (a *Admin) transfers(w http.ResponseWriter, r *http.Request) {
-	ts, err := a.Store.ListTransfers(r.Context(), 500)
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	ts, err := a.Store.ListTransfers(r.Context(), 500, q)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	a.render(w, r, "transfers", "Transfers", ts)
+	a.render(w, r, "transfers", "Transfers", map[string]any{"Transfers": ts, "Q": q})
 }

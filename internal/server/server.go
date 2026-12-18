@@ -71,6 +71,9 @@ func (s *Server) RunBackground(ctx context.Context) {
 		defer t.Stop()
 		for {
 			s.Store.PurgeExpiredSessions(ctx)
+			if err := s.Store.PurgeMetrics(ctx, time.Now().Add(-db.MetricsRetention)); err != nil {
+				slog.Error("purge old metrics", "err", err)
+			}
 			select {
 			case <-ctx.Done():
 				return

@@ -141,11 +141,13 @@ func (s *Store) RecordTransfer(ctx context.Context, t Transfer) {
 		t.UserID, dev, t.Direction, t.Path, t.Bytes, t.DurationMS, t.OK, t.Error)
 }
 
-func (s *Store) ListTransfers(ctx context.Context, limit int) ([]Transfer, error) {
+// ListTransfers returns the latest transfers, newest first; with search, only
+// those whose path contains it (ignoring case).
+func (s *Store) ListTransfers(ctx context.Context, limit int, search string) ([]Transfer, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT t.ts, t.user_id, COALESCE(u.username,'?'), t.device_id, d.name, t.direction, t.path,
 		t.bytes, t.duration_ms, t.ok, t.error
 		FROM transfers t LEFT JOIN users u ON u.id=t.user_id LEFT JOIN devices d ON d.id=t.device_id
-		ORDER BY t.id DESC LIMIT ?`, limit)
+		WHERE LOWER(t.path) LIKE LOWER(?) ORDER BY t.id DESC LIMIT ?`, "%"+likeEscape(search)+"%", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -329,12 +331,42 @@ func (s *Store) DeviceLatency(ctx context.Context, deviceID int64) *float64 {
 	return &v.Float64
 }
 
-// PersonalSpace returns the id of a user's personal space.
-func (s *Store) PersonalSpace(ctx context.Context, userID int64) (int64, error) {
-	var id int64
-	err := s.DB.QueryRowContext(ctx, `SELECT id FROM spaces WHERE owner_user_id=? AND kind='personal' ORDER BY id LIMIT 1`, userID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
-	}
-	return id, err
+// MetricsRetention is how long metrics rows are kept.
+const MetricsRetention = 30 * 24 * time.Hour
+
+// metricsArchiveTS is the row that keeps the sums of purged metrics, so the
+// all-time totals on the dashboard stay right. Charts never read that far back.
+var metricsArchiveTS = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// PurgeMetrics adds the metrics rows older than before to the archive row
+// (per device for device metrics) and deletes them.
+func (s *Store) PurgeMetrics(ctx context.Context, before time.Time) error {
+	a, b := metricsArchiveTS, before.UTC()
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO metrics_minute(ts, bytes_in, bytes_out, requests, uploads, downloads)
+				SELECT ?, COALESCE(SUM(bytes_in),0), COALESCE(SUM(bytes_out),0), COALESCE(SUM(requests),0),
+					COALESCE(SUM(uploads),0), COALESCE(SUM(downloads),0)
+				FROM metrics_minute WHERE ts > ? AND ts < ?
+				ON DUPLICATE KEY UPDATE bytes_in=bytes_in+VALUES(bytes_in), bytes_out=bytes_out+VALUES(bytes_out),
+					requests=requests+VALUES(requests), uploads=uploads+VALUES(uploads), downloads=downloads+VALUES(downloads)`,
+				[]any{a, a, b}},
+			{`DELETE FROM metrics_minute WHERE ts > ? AND ts < ?`, []any{a, b}},
+			{`INSERT INTO device_metrics_minute(ts, device_id, bytes_in, bytes_out, uploads, downloads)
+				SELECT ?, device_id, SUM(bytes_in), SUM(bytes_out), SUM(uploads), SUM(downloads)
+				FROM device_metrics_minute WHERE ts > ? AND ts < ? GROUP BY device_id
+				ON DUPLICATE KEY UPDATE bytes_in=bytes_in+VALUES(bytes_in), bytes_out=bytes_out+VALUES(bytes_out),
+					uploads=uploads+VALUES(uploads), downloads=downloads+VALUES(downloads)`,
+				[]any{a, a, b}},
+			{`DELETE FROM device_metrics_minute WHERE ts > ? AND ts < ?`, []any{a, b}},
+		} {
+			if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

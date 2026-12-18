@@ -1,19 +1,23 @@
 {{define "content"}}
 <div class="card">
-  <table>
+  <form method="get" action="/admin/transfers" class="row xfer-bar">
+    <p class="muted">{{if .Data.Q}}Latest {{len .Data.Transfers}} transfers of files matching “{{.Data.Q}}” · <a href="/admin/transfers">show all</a>{{else}}Latest 500 transfers.{{end}}</p>
+    <input type="search" name="q" value="{{.Data.Q}}" placeholder="Search file names" aria-label="Search file names">
+  </form>
+  <table class="xfers">
+    <colgroup><col class="c-time"><col class="c-user"><col class="c-dev"><col class="c-dir"><col><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-res"></colgroup>
     <thead><tr><th>Time</th><th>User</th><th>Device</th><th>Direction</th><th>Path</th><th class="num">Size</th><th class="num">Duration</th><th class="num">Speed</th><th>Result</th></tr></thead>
     <tbody>
-    {{range .Data}}
-    <tr>
+    {{range .Data.Transfers}}
+    <tr class="{{if eq .Direction "up"}}up{{else}}down{{end}}">
       <td>{{datetime .TS}}</td><td>{{.Username}}</td><td>{{if .DeviceName.Valid}}{{.DeviceName.String}}{{end}}</td>
       <td>{{if eq .Direction "up"}}↑ upload{{else}}↓ download{{end}}</td>
-      <td class="mono">{{.Path}}</td><td class="num">{{bytes .Bytes}}</td>
+      <td class="mono" title="{{.Path}}">{{.Path}}</td><td class="num">{{bytes .Bytes}}</td>
       <td class="num">{{.DurationMS}} ms</td><td class="num">{{speed .Bytes .DurationMS}}</td>
       <td>{{if .OK}}<span class="badge good">ok</span>{{else}}<span class="badge bad" title="{{.Error}}">failed</span>{{end}}</td>
     </tr>
-    {{else}}<tr><td colspan="9" class="muted">No transfers yet.</td></tr>{{end}}
+    {{else}}<tr><td colspan="9" class="muted">{{if .Data.Q}}No transfers of files matching “{{.Data.Q}}”.{{else}}No transfers yet.{{end}}</td></tr>{{end}}
     </tbody>
   </table>
-  <p class="muted">Latest 500 transfers.</p>
 </div>
 {{end}}

@@ -15,7 +15,7 @@ const (
 	HeaderCipherSHA256 = "X-Gocd-Cipher-Sha256" // hex SHA-256 of the encrypted body
 	HeaderContentMAC   = "X-Gocd-Content-Mac"   // hex keyed MAC of the plaintext
 	HeaderPlainSize    = "X-Gocd-Plain-Size"
-	HeaderMTime        = "X-Gocd-Mtime" // unix milliseconds
+	HeaderMTime        = "X-Gocd-Mtime"   // unix milliseconds
 	HeaderVersion      = "X-Gocd-Version" // client build, dd-mm-yy.nn
 )
 

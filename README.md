@@ -129,8 +129,8 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
   the server version that added the filter.
 - **Users** – create, disable, set read-only, set quota, reset keys, delete.
 - **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
-- **Devices** (with the client version each one runs), **Volumes**, **Files**
-  (metadata only) and **Transfers**.
+- **Devices** (with the client version each one runs), **Volumes** and
+  **Transfers** (searchable by file name).
 - **Install clients** – copy-and-paste commands that download and install the
   client on a new computer (see below).
 

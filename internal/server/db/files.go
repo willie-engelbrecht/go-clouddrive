@@ -185,29 +185,6 @@ func (s *Store) GetFileByID(ctx context.Context, spaceID, id int64) (*FileRow, e
 	return scanFile(s.DB.QueryRowContext(ctx, `SELECT `+fileCols+` FROM files WHERE space_id=? AND id=?`, spaceID, id))
 }
 
-// ListFiles returns the live entries of a space directly inside dir.
-func (s *Store) ListFiles(ctx context.Context, spaceID int64, dir string) ([]proto.FileEntry, error) {
-	q := `SELECT ` + fileCols + ` FROM files WHERE space_id=? AND deleted=0 AND path LIKE ? AND path NOT LIKE ? ORDER BY is_dir DESC, path`
-	prefix := ""
-	if dir != "" {
-		prefix = likeEscape(dir) + "/"
-	}
-	rows, err := s.DB.QueryContext(ctx, q, spaceID, prefix+"%", prefix+"%/%")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []proto.FileEntry
-	for rows.Next() {
-		f, err := scanFile(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, f.FileEntry)
-	}
-	return out, rows.Err()
-}
-
 // writeTx is a transaction that holds the space row lock, so all writes to a
 // space are serialised and get strictly increasing seq numbers.
 type writeTx struct {

@@ -26,6 +26,7 @@ import (
 
 	"go-clouddrive/internal/server"
 	"go-clouddrive/internal/server/config"
+	"go-clouddrive/internal/server/db"
 	"go-clouddrive/internal/shared/gcrypto"
 	"go-clouddrive/internal/shared/proto"
 )
@@ -442,7 +443,7 @@ func TestAdminUI(t *testing.T) {
 	if !regexp.MustCompile(`<a href="/admin/tokens\?user=\d+">Generate a token</a>`).Match(body) {
 		t.Errorf("no token link after creating a user: %s", body)
 	}
-	for _, p := range []string{"/admin/install", "/admin/tokens", "/admin/devices", "/admin/volumes", "/admin/files", "/admin/transfers", "/static/favicon.svg"} {
+	for _, p := range []string{"/admin/install", "/admin/tokens", "/admin/devices", "/admin/volumes", "/admin/transfers", "/static/favicon.svg"} {
 		resp, _ := hc.Get(hs.URL + p)
 		resp.Body.Close()
 		if resp.StatusCode != 200 {
@@ -514,6 +515,13 @@ func TestDeviceVersionAndDashboardFilter(t *testing.T) {
 	if b := getBody(t, hc, hs.URL+"/admin/devices"); !strings.Contains(b, "18-12-26.03") || !strings.Contains(b, "18-12-26.02") {
 		t.Errorf("devices page does not show the client versions:\n%s", b)
 	}
+	if b := getBody(t, hc, hs.URL+"/admin/transfers?q=A.TXT"); !strings.Contains(b, `title="a.txt"`) || strings.Contains(b, `title="b.txt"`) ||
+		!strings.Contains(b, `<tr class="up">`) {
+		t.Errorf("transfer search for A.TXT should list only the a.txt upload:\n%s", b)
+	}
+	if b := getBody(t, hc, hs.URL+"/admin/transfers"); !strings.Contains(b, `title="b.txt"`) {
+		t.Errorf("transfers page without search misses b.txt")
+	}
 	if b := getBody(t, hc, hs.URL+"/admin/"); strings.Contains(b, "Show data table") || !strings.Contains(b, "All devices") {
 		t.Errorf("dashboard: data tables still there or no device filter")
 	}
@@ -574,5 +582,51 @@ func TestDeviceVersionAndDashboardFilter(t *testing.T) {
 	}
 	if in, up, _ := metricsFor(0); in == 0 || up != 2 {
 		t.Errorf("all-devices metrics: in %v, uploads %v", in, up)
+	}
+}
+
+func TestPurgeMetrics(t *testing.T) {
+	srv, _ := newTestServer(t)
+	ctx := context.Background()
+	st := srv.Store
+	u, _ := st.CreateUser(ctx, "gina", "user", 0)
+	dev, err := st.CreateDevice(ctx, u.ID, "gina-pc", "test", "127.0.0.1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Minute)
+	for _, age := range []time.Duration{40 * 24 * time.Hour, 31 * 24 * time.Hour, time.Hour} {
+		m := db.MinuteMetrics{TS: now.Add(-age), BytesIn: 100, BytesOut: 10, Requests: 3, Uploads: 2, Downloads: 1}
+		if err := st.InsertMetrics(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.InsertDeviceMetrics(ctx, []db.DeviceMinute{{DeviceID: dev, MinuteMetrics: m}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, _ := st.Totals(ctx)
+	devBefore, _ := st.DeviceTotals(ctx, dev)
+	cutoff := time.Now().Add(-db.MetricsRetention)
+	for range 2 { // a second purge must not change anything
+		if err := st.PurgeMetrics(ctx, cutoff); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, _ := st.Totals(ctx)
+	devAfter, _ := st.DeviceTotals(ctx, dev)
+	if after.BytesIn != before.BytesIn || after.Uploads != before.Uploads || after.BytesIn != 300 ||
+		devAfter.BytesIn != devBefore.BytesIn || devAfter.Downloads != 3 {
+		t.Errorf("totals changed: %+v -> %+v, device %+v -> %+v", before, after, devBefore, devAfter)
+	}
+	for _, table := range []string{"metrics_minute", "device_metrics_minute"} {
+		var old, recent int
+		st.DB.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE ts > '2000-01-01' AND ts < ?", cutoff.UTC()).Scan(&old)
+		st.DB.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE ts >= ?", cutoff.UTC()).Scan(&recent)
+		if old != 0 || recent != 1 {
+			t.Errorf("%s: %d old rows left, %d recent rows (want 0 and 1)", table, old, recent)
+		}
+	}
+	if rows, _ := st.MetricsSince(ctx, now.Add(-30*24*time.Hour)); len(rows) != 1 {
+		t.Errorf("charts see %d rows, want only the recent one", len(rows))
 	}
 }
