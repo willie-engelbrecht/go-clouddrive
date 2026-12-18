@@ -456,7 +456,7 @@ func (a *API) move(w http.ResponseWriter, r *http.Request) {
 }
 
 // ws keeps a WebSocket open to push change events. The server pings the
-// client every 15 s; the round trip time is the device's latency.
+// client every 5 s; the round trip time is the device's latency.
 func (a *API) ws(w http.ResponseWriter, r *http.Request) {
 	s := session(r)
 	spaces, err := a.Store.ListSpaces(r.Context(), s.UserID)
@@ -480,7 +480,7 @@ func (a *API) ws(w http.ResponseWriter, r *http.Request) {
 	defer a.Hub.Unsubscribe(ch)
 	a.Store.TouchDevice(ctx, s.DeviceID, ClientIP(r), clientVersion(r))
 
-	ping := time.NewTicker(15 * time.Second)
+	ping := time.NewTicker(5 * time.Second) // < metrics.Interval: every interval gets a sample
 	defer ping.Stop()
 	for {
 		select {

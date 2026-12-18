@@ -10,14 +10,14 @@
 <div class="tiles" id="tiles">
   {{if $dev}}
   <div class="tile"><div class="k">Device</div><div class="v">{{$dev.Name}}</div><div class="s">{{$dev.Username}} · {{$dev.OS}} · {{or $dev.Version "version unknown"}}</div></div>
-  <div class="tile"><div class="k">Files</div><div class="v">{{.Data.Totals.Files}}</div><div class="s">{{.Data.Totals.Dirs}} folders of {{$dev.Username}}</div></div>
+  <div class="tile"><div class="k">Files</div><div class="v" data-t="Files">{{.Data.Totals.Files}}</div><div class="s"><span data-t="Dirs">{{.Data.Totals.Dirs}}</span> folders of {{$dev.Username}}</div></div>
   {{else}}
-  <div class="tile"><div class="k">Users</div><div class="v">{{.Data.Totals.Users}}</div><div class="s">{{.Data.Totals.Devices}} active devices</div></div>
-  <div class="tile"><div class="k">Files</div><div class="v">{{.Data.Totals.Files}}</div><div class="s">{{.Data.Totals.Dirs}} folders</div></div>
+  <div class="tile"><div class="k">Users</div><div class="v" data-t="Users">{{.Data.Totals.Users}}</div><div class="s"><span data-t="Devices">{{.Data.Totals.Devices}}</span> active devices</div></div>
+  <div class="tile"><div class="k">Files</div><div class="v" data-t="Files">{{.Data.Totals.Files}}</div><div class="s"><span data-t="Dirs">{{.Data.Totals.Dirs}}</span> folders</div></div>
   {{end}}
-  <div class="tile"><div class="k">Stored</div><div class="v">{{bytes .Data.Totals.StoredCipher}}</div><div class="s">encrypted, {{bytes .Data.Totals.StoredPlain}} of user data</div></div>
-  <div class="tile"><div class="k">Data in</div><div class="v">{{bytes .Data.Totals.BytesIn}}</div><div class="s">{{.Data.Totals.Uploads}} uploads</div></div>
-  <div class="tile"><div class="k">Data out</div><div class="v">{{bytes .Data.Totals.BytesOut}}</div><div class="s">{{.Data.Totals.Downloads}} downloads</div></div>
+  <div class="tile"><div class="k">Stored</div><div class="v" data-b="StoredCipher">{{bytes .Data.Totals.StoredCipher}}</div><div class="s">encrypted, <span data-b="StoredPlain">{{bytes .Data.Totals.StoredPlain}}</span> of user data</div></div>
+  <div class="tile"><div class="k">Data in</div><div class="v" data-b="BytesIn">{{bytes .Data.Totals.BytesIn}}</div><div class="s"><span data-t="Uploads">{{.Data.Totals.Uploads}}</span> uploads</div></div>
+  <div class="tile"><div class="k">Data out</div><div class="v" data-b="BytesOut">{{bytes .Data.Totals.BytesOut}}</div><div class="s"><span data-t="Downloads">{{.Data.Totals.Downloads}}</span> downloads</div></div>
   <div class="tile"><div class="k">Latency</div><div class="v" id="live-lat">–</div><div class="s">{{if $dev}}round trip to this device{{else}}avg. client round trip{{end}}</div></div>
   <div class="tile"><div class="k">Active transfers</div><div class="v" id="live-active">–</div><div class="s" id="live-active-s">&nbsp;</div></div>
 </div>
@@ -31,7 +31,7 @@
   </div>
   <div class="grid2">
     <div>
-      <h2>Bandwidth (average per minute)</h2>
+      <h2>Bandwidth</h2>
       <div class="chart"><canvas id="c-bw" aria-label="Bandwidth in and out over time" role="img"></canvas></div>
     </div>
     <div>

@@ -240,7 +240,7 @@ func (s *Store) AvgDeviceLatency(ctx context.Context) *float64 {
 	return &v.Float64
 }
 
-// DeviceMinute is one minute of traffic of one device. Requests and
+// DeviceMinute is one metrics interval of traffic of one device. Requests and
 // StoredBytes are not tracked per device.
 type DeviceMinute struct {
 	DeviceID int64

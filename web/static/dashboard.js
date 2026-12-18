@@ -22,7 +22,7 @@
   function timeLabel(ts, bucket) {
     const d = new Date(ts);
     if (bucket >= 3600) return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit" });
-    if (range === "1h") return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (bucket < 60) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
@@ -59,19 +59,30 @@
     chart.update();
   }
 
-  async function load() {
-    const r = await fetch("/admin/api/metrics?range=" + range + "&device=" + encodeURIComponent(device), { credentials: "same-origin" });
-    if (!r.ok) return;
-    const m = await r.json();
-    const labels = m.ts.map((t) => timeLabel(t, m.bucket_seconds));
-    set(charts.bw, labels, [m.in_rate, m.out_rate]);
-    set(charts.lat, labels, [m.latency]);
-    set(charts.files, labels, [m.files]);
-    set(charts.xfer, labels, [m.uploads, m.downloads]);
+  // One server-sent event every 2 s: tiles and live counters, plus the chart
+  // series when a new minute has been stored.
+  function show(m) {
+    const t = m.totals;
+    document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t[el.dataset.t]));
+    document.querySelectorAll("[data-b]").forEach((el) => (el.textContent = fmtBytes(t[el.dataset.b])));
     const live = m.live;
     document.getElementById("live-lat").textContent = fmtMs(live.latency_ms);
     document.getElementById("live-active").textContent = live.active_uploads + live.active_downloads;
     document.getElementById("live-active-s").textContent = live.active_uploads + " up · " + live.active_downloads + " down";
+    const s = m.series;
+    if (!s) return;
+    const labels = s.ts.map((ts) => timeLabel(ts, s.bucket_seconds));
+    set(charts.bw, labels, [s.in_rate, s.out_rate]);
+    set(charts.lat, labels, [s.latency]);
+    set(charts.files, labels, [s.files]);
+    set(charts.xfer, labels, [s.uploads, s.downloads]);
+  }
+
+  let stream;
+  function connect() {
+    if (stream) stream.close();
+    stream = new EventSource("/admin/api/stream?range=" + range + "&device=" + encodeURIComponent(device));
+    stream.onmessage = (e) => show(JSON.parse(e.data));
   }
 
   const perMin = (v) => (v == null ? "–" : (Number.isInteger(v) ? v : v.toFixed(1)) + " /min");
@@ -90,10 +101,9 @@
       showRange();
       params.set("range", range);
       history.replaceState(null, "", "?" + params);
-      load();
+      connect();
     }));
   document.getElementById("device").addEventListener("change", () => document.getElementById("filter").submit());
   showRange();
-  load();
-  setInterval(load, 30000);
+  connect();
 })();

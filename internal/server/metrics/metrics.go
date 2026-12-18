@@ -1,6 +1,7 @@
-// Package metrics counts server traffic in memory and stores a row per
-// minute in MySQL for the admin dashboard: one for the whole server and one
-// per device that was active in that minute.
+// Package metrics counts server traffic in memory and stores a row every
+// Interval in MySQL for the admin dashboard: one for the whole server and one
+// per device that was active in that interval. (The tables keep their
+// "_minute" names from when the interval was a minute.)
 package metrics
 
 import (
@@ -13,6 +14,9 @@ import (
 
 	"go-clouddrive/internal/server/db"
 )
+
+// Interval is how often the counters are stored.
+const Interval = 15 * time.Second
 
 // counters is the traffic of the whole server or of one device.
 type counters struct {
@@ -116,23 +120,23 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Run flushes the counters to the database once a minute until ctx ends.
+// Run flushes the counters to the database every Interval until ctx ends.
 func (m *Metrics) Run(ctx context.Context, store *db.Store) {
 	for {
 		now := time.Now()
-		next := now.Truncate(time.Minute).Add(time.Minute)
+		next := now.Truncate(Interval).Add(Interval)
 		select {
 		case <-ctx.Done():
-			m.flush(context.Background(), store, now.Truncate(time.Minute))
+			m.flush(context.Background(), store, now.Truncate(Interval))
 			return
 		case <-time.After(time.Until(next)):
 		}
-		m.flush(ctx, store, next.Add(-time.Minute))
+		m.flush(ctx, store, next.Add(-Interval))
 	}
 }
 
-// take resets the counters and returns the minute's row. sampled reports
-// whether latency was measured in this minute.
+// take resets the counters and returns the interval's row. sampled reports
+// whether latency was measured in this interval.
 func (c *counters) take(minute time.Time) (row db.MinuteMetrics, sampled bool) {
 	row = db.MinuteMetrics{
 		TS:        minute,
@@ -165,7 +169,7 @@ func (m *Metrics) flush(ctx context.Context, store *db.Store, minute time.Time) 
 	}
 
 	// A device gets a row when it was connected (the server pings it every
-	// 15 s) or moved data in this minute.
+	// 5 s) or moved data in this interval.
 	m.mu.Lock()
 	devs := make(map[int64]*counters, len(m.dev))
 	for id, c := range m.dev {

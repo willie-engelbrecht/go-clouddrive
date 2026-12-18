@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -441,7 +442,7 @@ func TestAdminUI(t *testing.T) {
 	if !regexp.MustCompile(`<a href="/admin/tokens\?user=\d+">Generate a token</a>`).Match(body) {
 		t.Errorf("no token link after creating a user: %s", body)
 	}
-	for _, p := range []string{"/admin/install", "/admin/tokens", "/admin/devices", "/admin/volumes", "/admin/files", "/admin/transfers", "/admin/api/metrics?range=24h", "/static/favicon.svg"} {
+	for _, p := range []string{"/admin/install", "/admin/tokens", "/admin/devices", "/admin/volumes", "/admin/files", "/admin/transfers", "/static/favicon.svg"} {
 		resp, _ := hc.Get(hs.URL + p)
 		resp.Body.Close()
 		if resp.StatusCode != 200 {
@@ -517,23 +518,48 @@ func TestDeviceVersionAndDashboardFilter(t *testing.T) {
 		t.Errorf("dashboard: data tables still there or no device filter")
 	}
 	if b := getBody(t, hc, fmt.Sprintf("%s/admin/?device=%d", hs.URL, erinDev)); !strings.Contains(b, `<div class="v">erin-laptop</div>`) ||
-		!strings.Contains(b, `<div class="v">2</div>`) {
+		!strings.Contains(b, `<div class="v" data-t="Files">2</div>`) {
 		t.Errorf("dashboard for erin-laptop does not show the device and its 2 files:\n%s", b)
 	}
 
-	type series struct {
-		InRate  []float64 `json:"in_rate"`
-		Uploads []float64 `json:"uploads"`
-		Files   []*int64  `json:"files"`
+	type event struct {
+		Totals struct{ Files, Uploads int64 } `json:"totals"`
+		Series *struct {
+			InRate  []float64 `json:"in_rate"`
+			Uploads []float64 `json:"uploads"`
+			Files   []*int64  `json:"files"`
+			Bucket  float64   `json:"bucket_seconds"`
+		} `json:"series"`
 	}
+	// metricsFor reads the first two events of the dashboard stream.
 	metricsFor := func(dev int64) (in, uploads float64, files int64) {
-		var s series
-		if err := json.Unmarshal([]byte(getBody(t, hc, fmt.Sprintf("%s/admin/api/metrics?range=1h&device=%d", hs.URL, dev))), &s); err != nil {
+		resp, err := hc.Get(fmt.Sprintf("%s/admin/api/stream?range=1h&device=%d", hs.URL, dev))
+		if err != nil {
 			t.Fatal(err)
 		}
+		defer resp.Body.Close()
+		if ct := resp.Header.Get("Content-Type"); resp.StatusCode != 200 || ct != "text/event-stream" {
+			t.Fatalf("stream: status %d, content type %q", resp.StatusCode, ct)
+		}
+		var evs []event
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(nil, 1<<20)
+		for len(evs) < 2 && sc.Scan() {
+			if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				var e event
+				if err := json.Unmarshal([]byte(d), &e); err != nil {
+					t.Fatal(err)
+				}
+				evs = append(evs, e)
+			}
+		}
+		if len(evs) < 2 || evs[0].Series == nil || evs[1].Totals.Files != evs[0].Totals.Files {
+			t.Fatalf("stream events: %+v", evs)
+		}
+		s := evs[0].Series
 		for i := range s.InRate {
 			in += s.InRate[i]
-			uploads += s.Uploads[i]
+			uploads += s.Uploads[i] * s.Bucket / 60 // per-minute rate back to a count
 			if s.Files[i] != nil {
 				files = *s.Files[i]
 			}

@@ -119,7 +119,7 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/logout", a.auth(a.logout))
 
 	mux.HandleFunc("GET /admin/{$}", a.auth(a.dashboard))
-	mux.HandleFunc("GET /admin/api/metrics", a.auth(a.metricsJSON))
+	mux.HandleFunc("GET /admin/api/stream", a.auth(a.metricsStream))
 	mux.HandleFunc("GET /admin/users", a.auth(a.users))
 	mux.HandleFunc("POST /admin/users", a.auth(a.createUser))
 	mux.HandleFunc("POST /admin/users/{id}", a.auth(a.updateUser))
@@ -319,52 +319,84 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 			dev = &devs[i]
 		}
 	}
-	var t *db.Totals
 	if dev == nil {
 		id = 0
-		t, err = a.Store.Totals(r.Context())
-	} else {
-		t, err = a.Store.DeviceTotals(r.Context(), id)
 	}
+	t, err := a.totals(r.Context(), id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Include traffic that has not been flushed to the database yet.
-	live := a.Metrics.Live(id)
+	a.render(w, r, "dashboard", "Dashboard", map[string]any{"Totals": t, "Devices": devs, "Device": dev})
+}
+
+// totals returns the dashboard tiles of a device, or of the whole server
+// when dev is 0, including traffic not flushed to the database yet.
+func (a *Admin) totals(ctx context.Context, dev int64) (*db.Totals, error) {
+	var t *db.Totals
+	var err error
+	if dev == 0 {
+		t, err = a.Store.Totals(ctx)
+	} else {
+		t, err = a.Store.DeviceTotals(ctx, dev)
+	}
+	if err != nil {
+		return nil, err
+	}
+	live := a.Metrics.Live(dev)
 	t.BytesIn += live.BytesIn
 	t.BytesOut += live.BytesOut
 	t.Uploads += live.Uploads
 	t.Downloads += live.Downloads
-	a.render(w, r, "dashboard", "Dashboard", map[string]any{"Totals": t, "Devices": devs, "Device": dev})
+	return t, nil
 }
 
-// metricsJSON returns the dashboard series for a time range, bucketed so a
-// chart never has more than a few hundred points.
-func (a *Admin) metricsJSON(w http.ResponseWriter, r *http.Request) {
+// live returns the live counters with the latency to show.
+func (a *Admin) live(ctx context.Context, dev int64) metrics.Live {
+	l := a.Metrics.Live(dev)
+	if dev != 0 {
+		l.LatencyMS = a.Store.DeviceLatency(ctx, dev) // nil when offline
+	} else if l.LatencyMS == nil {
+		l.LatencyMS = a.Store.AvgDeviceLatency(ctx)
+	}
+	return l
+}
+
+type series struct {
+	TS            []int64    `json:"ts"`
+	InRate        []float64  `json:"in_rate"`
+	OutRate       []float64  `json:"out_rate"`
+	Uploads       []float64  `json:"uploads"`
+	Downloads     []float64  `json:"downloads"`
+	Latency       []*float64 `json:"latency"`
+	Files         []*int64   `json:"files"`
+	BucketSeconds int        `json:"bucket_seconds"`
+}
+
+// series returns the chart data for a time range, bucketed so a chart never
+// has more than a few hundred points.
+func (a *Admin) series(ctx context.Context, rangeKey string, dev int64) (*series, error) {
 	ranges := map[string]struct{ span, bucket time.Duration }{
-		"1h":  {time.Hour, time.Minute},
+		"1h":  {time.Hour, metrics.Interval},
 		"24h": {24 * time.Hour, 5 * time.Minute},
 		"7d":  {7 * 24 * time.Hour, time.Hour},
 		"30d": {30 * 24 * time.Hour, 4 * time.Hour},
 	}
-	rg, ok := ranges[r.URL.Query().Get("range")]
+	rg, ok := ranges[rangeKey]
 	if !ok {
 		rg = ranges["1h"]
 	}
 	end := time.Now().Truncate(rg.bucket).Add(rg.bucket)
 	start := end.Add(-rg.span)
-	dev, _ := strconv.ParseInt(r.URL.Query().Get("device"), 10, 64)
 	var rows []db.MinuteMetrics
 	var err error
 	if dev == 0 {
-		rows, err = a.Store.MetricsSince(r.Context(), start)
+		rows, err = a.Store.MetricsSince(ctx, start)
 	} else {
-		rows, err = a.Store.DeviceMetricsSince(r.Context(), dev, start)
+		rows, err = a.Store.DeviceMetricsSince(ctx, dev, start)
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return nil, err
 	}
 	n := int(rg.span / rg.bucket)
 	type bucket struct {
@@ -393,22 +425,7 @@ func (a *Admin) metricsJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	secs := rg.bucket.Seconds()
 	mins := rg.bucket.Minutes()
-	out := struct {
-		TS            []int64      `json:"ts"`
-		InRate        []float64    `json:"in_rate"`
-		OutRate       []float64    `json:"out_rate"`
-		Uploads       []float64    `json:"uploads"`
-		Downloads     []float64    `json:"downloads"`
-		Latency       []*float64   `json:"latency"`
-		Files         []*int64     `json:"files"`
-		BucketSeconds int          `json:"bucket_seconds"`
-		Live          metrics.Live `json:"live"`
-	}{BucketSeconds: int(secs), Live: a.Metrics.Live(dev)}
-	if dev != 0 {
-		out.Live.LatencyMS = a.Store.DeviceLatency(r.Context(), dev) // nil when offline
-	} else if out.Live.LatencyMS == nil {
-		out.Live.LatencyMS = a.Store.AvgDeviceLatency(r.Context())
-	}
+	out := &series{BucketSeconds: int(secs)}
 	for i, b := range bs {
 		out.TS = append(out.TS, start.Add(time.Duration(i)*rg.bucket).UnixMilli())
 		out.InRate = append(out.InRate, float64(b.in)/secs)
@@ -423,8 +440,55 @@ func (a *Admin) metricsJSON(w http.ResponseWriter, r *http.Request) {
 		out.Latency = append(out.Latency, lat)
 		out.Files = append(out.Files, b.files)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(out)
+	return out, nil
+}
+
+// metricsStream sends the dashboard data as server-sent events every 2 s:
+// tiles and live counters each time, the chart series at the start and
+// after each metrics.Interval was stored. A stream ends after 5
+// minutes; the browser reconnects, which checks the admin session again.
+func (a *Admin) metricsStream(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	rangeKey := r.URL.Query().Get("range")
+	dev, _ := strconv.ParseInt(r.URL.Query().Get("device"), 10, 64)
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no") // no buffering in reverse proxies
+
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	stop := time.After(5 * time.Minute)
+	var sent time.Time // stored interval the last series included
+	for {
+		ev := struct {
+			Totals *db.Totals   `json:"totals"`
+			Live   metrics.Live `json:"live"`
+			Series *series      `json:"series,omitempty"`
+		}{Live: a.live(ctx, dev)}
+		var err error
+		if ev.Totals, err = a.totals(ctx, dev); err != nil {
+			return
+		}
+		// An interval's row is written just after it ends; allow 3 s.
+		if m := time.Now().Add(-3 * time.Second).Truncate(metrics.Interval); m != sent {
+			if ev.Series, err = a.series(ctx, rangeKey, dev); err != nil {
+				return
+			}
+			sent = m
+		}
+		b, _ := json.Marshal(ev)
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil || rc.Flush() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func (a *Admin) users(w http.ResponseWriter, r *http.Request) {
