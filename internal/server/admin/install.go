@@ -106,7 +106,12 @@ func (in Install) script(t *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		t.Execute(w, map[string]string{"Base": in.requestBase(r), "CurlTLS": in.curlTLS()})
+		base := in.requestBase(r)
+		server := in.PublicURL // what the client is told to sign in to
+		if server == "" {
+			server = base
+		}
+		t.Execute(w, map[string]string{"Base": base, "Server": server, "CurlTLS": in.curlTLS()})
 	}
 }
 
@@ -127,8 +132,13 @@ SUDO=sudo
 [ "$(id -u)" -eq 0 ] && SUDO=
 $SUDO dnf install -y "$tmp/go-clouddrive.x86_64.rpm"
 echo
-echo "Go-CloudDrive is installed. Start it from the applications menu (or run: gocd &)"
-echo "and sign in with server $BASE and the username and token from your administrator."
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  nohup gocd --server '{{.Server}}' >/dev/null 2>&1 &
+  echo "Go-CloudDrive is installed and starting. Sign in from its tray icon"
+else
+  echo "Go-CloudDrive is installed. Start it from the applications menu (or run: gocd &) and sign in"
+fi
+echo "with the username and token from your administrator (server: {{.Server}})."
 `))
 
 var installPs1 = template.Must(template.New("ps1").Parse(`# Go-CloudDrive client installer for Windows. Installs for the current user; no admin rights needed.
@@ -148,9 +158,9 @@ $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Go-CloudDrive.lnk'
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $s.TargetPath = $exe
 $s.Save()
-Start-Process $exe
+Start-Process $exe -ArgumentList '--server', '{{.Server}}'
 Write-Host "Go-CloudDrive is installed in $dir and is starting."
-Write-Host "Use its tray icon to sign in with server $base and the username and token from your administrator."
+Write-Host "Sign in with the username and token from your administrator (server: {{.Server}})."
 `))
 
 type fileView struct {

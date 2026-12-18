@@ -38,6 +38,10 @@ func TestInstallEndpoints(t *testing.T) {
 		!strings.Contains(b, "curl.exe -fsSL "+pin+` -o "$exe.new" "$base/downloads/gocd.exe"`) {
 		t.Errorf("install.ps1: %d\n%s", code, b)
 	}
+	// Without PUBLIC_URL the client is pointed at the address the script came from.
+	if _, b := get("/install.ps1"); !strings.Contains(b, "-ArgumentList '--server', '"+hs.URL+"'") {
+		t.Errorf("install.ps1 does not pass the server URL:\n%s", b)
+	}
 	if code, b := get("/downloads/gocd.exe"); code != 200 || b != "fake exe" {
 		t.Errorf("download: %d %q", code, b)
 	}
@@ -57,5 +61,24 @@ func TestInstallPins(t *testing.T) {
 	}
 	if in.PublicURL != "https://x:8443" || in.Pin != "MeXXRiEhl2gBQOAJdzj3XtpurehhSfKQpcDUyBSGVY0=" || len(in.Fingerprint) != 64 {
 		t.Errorf("got %+v", in)
+	}
+}
+
+func TestInstallScriptsUsePublicURL(t *testing.T) {
+	in := Install{PublicURL: "https://cloud.example.com:8443"}
+	mux := http.NewServeMux()
+	in.Register(mux)
+	for path, wants := range map[string][]string{
+		// The client signs in to PUBLIC_URL; the files come from the address the script was fetched from.
+		"/install.ps1": {"-ArgumentList '--server', 'https://cloud.example.com:8443'", "$base = 'http://10.0.0.5:8443'"},
+		"/install.sh":  {"gocd --server 'https://cloud.example.com:8443'", "BASE='http://10.0.0.5:8443'"},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "http://10.0.0.5:8443"+path, nil))
+		for _, want := range wants {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s: missing %q:\n%s", path, want, rec.Body.String())
+			}
+		}
 	}
 }
