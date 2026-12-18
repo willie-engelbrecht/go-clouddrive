@@ -13,7 +13,7 @@
   // The device filter reloads the page with ?device=&range=; the range buttons keep the URL in step.
   const params = new URLSearchParams(location.search);
   const device = params.get("device") || "";
-  let range = ["1h", "24h", "7d", "30d"].includes(params.get("range")) ? params.get("range") : "1h";
+  let range = ["15m", "1h", "24h", "7d", "30d"].includes(params.get("range")) ? params.get("range") : "1h";
   const charts = {};
 
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;

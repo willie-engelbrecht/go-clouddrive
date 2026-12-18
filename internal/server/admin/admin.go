@@ -373,6 +373,7 @@ type series struct {
 // has more than a few hundred points.
 func (a *Admin) series(ctx context.Context, rangeKey string, dev int64) (*series, error) {
 	ranges := map[string]struct{ span, bucket time.Duration }{
+		"15m": {15 * time.Minute, metrics.Interval},
 		"1h":  {time.Hour, metrics.Interval},
 		"24h": {24 * time.Hour, 5 * time.Minute},
 		"7d":  {7 * 24 * time.Hour, time.Hour},
