@@ -21,14 +21,16 @@ type User struct {
 	UsedBytes    int64 // filled by ListUsers
 	FileCount    int64 // filled by ListUsers
 	DeviceCount  int64 // filled by ListUsers
+	OldKeyFiles  int64 // filled by ListUsers: files still waiting to be re-encrypted
+	KeyChange    string
 	passwordHash sql.NullString
 }
 
-const userCols = `id, username, role, disabled, read_only, quota_bytes, wrapped_master_key IS NOT NULL, created_at, password_hash`
+const userCols = `id, username, role, disabled, read_only, quota_bytes, wrapped_master_key IS NOT NULL, created_at, password_hash, key_change_requested`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash)
+	err := row.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash, &u.KeyChange)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -74,7 +76,9 @@ func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+userCols+`,
 		(SELECT COALESCE(SUM(f.size),0) FROM files f JOIN spaces sp ON sp.id=f.space_id WHERE sp.owner_user_id=users.id AND f.deleted=0),
 		(SELECT COUNT(*) FROM files f JOIN spaces sp ON sp.id=f.space_id WHERE sp.owner_user_id=users.id AND f.deleted=0 AND f.is_dir=0),
-		(SELECT COUNT(*) FROM devices d WHERE d.user_id=users.id AND d.revoked=0)
+		(SELECT COUNT(*) FROM devices d WHERE d.user_id=users.id AND d.revoked=0),
+		(SELECT COUNT(*) FROM files f JOIN spaces sp ON sp.id=f.space_id WHERE sp.owner_user_id=users.id AND f.deleted=0 AND f.is_dir=0
+			AND f.key_version<sp.key_version)
 		FROM users ORDER BY username`)
 	if err != nil {
 		return nil, err
@@ -84,7 +88,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
 	for rows.Next() {
 		u := &User{}
 		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash,
-			&u.UsedBytes, &u.FileCount, &u.DeviceCount); err != nil {
+			&u.KeyChange, &u.UsedBytes, &u.FileCount, &u.DeviceCount, &u.OldKeyFiles); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -131,12 +135,33 @@ func (s *Store) ResetKeys(ctx context.Context, id int64) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE space_members SET wrapped_space_key=NULL WHERE user_id=?`, id); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM space_keys WHERE user_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET key_version=1 WHERE owner_user_id=?`, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=? AND device_id IS NOT NULL`, id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE users SET key_salt=NULL, wrapped_master_key=NULL WHERE id=?`, id)
+		_, err := tx.ExecContext(ctx, `UPDATE users SET key_salt=NULL, wrapped_master_key=NULL, key_epoch=key_epoch+1,
+			key_change_requested='' WHERE id=?`, id)
 		return err
 	})
+}
+
+// RequestKeyChange asks the user's devices to change the encryption
+// passphrase ("passphrase"), also re-encrypting every file ("reencrypt"), or
+// cancels the request (""). A signed-in device does the change: the server
+// never sees keys.
+func (s *Store) RequestKeyChange(ctx context.Context, id int64, mode string) error {
+	switch mode {
+	case "", "passphrase", "reencrypt":
+	default:
+		return errors.New("bad mode")
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET key_change_requested=? WHERE id=?`, mode, id)
+	return err
 }
 
 func (s *Store) SetPassword(ctx context.Context, id int64, password string) error {

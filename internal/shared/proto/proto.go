@@ -15,8 +15,9 @@ const (
 	HeaderCipherSHA256 = "X-Gocd-Cipher-Sha256" // hex SHA-256 of the encrypted body
 	HeaderContentMAC   = "X-Gocd-Content-Mac"   // hex keyed MAC of the plaintext
 	HeaderPlainSize    = "X-Gocd-Plain-Size"
-	HeaderMTime        = "X-Gocd-Mtime"   // unix milliseconds
-	HeaderVersion      = "X-Gocd-Version" // client build, dd-mm-yy.nn
+	HeaderMTime        = "X-Gocd-Mtime"       // unix milliseconds
+	HeaderVersion      = "X-Gocd-Version"     // client build, dd-mm-yy.nn
+	HeaderKeyVersion   = "X-Gocd-Key-Version" // version of the space key that encrypted an upload
 )
 
 // ClientUpdate is the client installer a server offers for an OS
@@ -57,10 +58,33 @@ type Space struct {
 }
 
 // Keys holds a user's wrapped key material. []byte fields are base64 in JSON.
+//
+// The passphrase wraps the master key, the master key wraps each space key,
+// and space keys wrap the per-file keys. A space key can be replaced by a
+// new version (re-encryption); files record the version that encrypted
+// them, so a member keeps every version live files still use.
 type Keys struct {
 	Salt             []byte           `json:"salt,omitempty"`
 	WrappedMasterKey []byte           `json:"wrapped_master_key,omitempty"`
-	SpaceKeys        map[int64][]byte `json:"space_keys,omitempty"` // space id -> space key wrapped by master key
+	SpaceKeys        map[int64][]byte `json:"space_keys,omitempty"` // space id -> current space key, wrapped by the master key
+
+	// Sent by the server only (PUT /keys ignores them).
+	SpaceKeyVersions map[int64]map[int64][]byte `json:"space_key_versions,omitempty"` // space id -> version -> wrapped key
+	CurrentVersions  map[int64]int64            `json:"current_versions,omitempty"`   // space id -> version new uploads use
+	OldFiles         map[int64]int64            `json:"old_files,omitempty"`          // space id -> live files under an older version
+	Epoch            int64                      `json:"epoch"`                        // changes whenever the passphrase or keys change
+	ChangeRequested  string                     `json:"change_requested,omitempty"`   // "passphrase" or "reencrypt": an admin asked for a change
+}
+
+// KeyChange replaces a user's passphrase (POST /api/v1/keys/change): a new
+// salt and master key, and every space key version wrapped by it. A space's
+// current version may go up by one, with a new key, to re-encrypt it.
+type KeyChange struct {
+	Epoch            int64                      `json:"epoch"` // the Keys.Epoch this is based on; another device's change makes it fail
+	Salt             []byte                     `json:"salt"`
+	WrappedMasterKey []byte                     `json:"wrapped_master_key"`
+	SpaceKeys        map[int64]map[int64][]byte `json:"space_keys"`       // space id -> version -> wrapped key
+	CurrentVersions  map[int64]int64            `json:"current_versions"` // space id -> version new uploads use
 }
 
 // FileEntry is the server's view of one path in a space.
@@ -76,6 +100,7 @@ type FileEntry struct {
 	Seq          int64  `json:"seq"`
 	ContentMAC   string `json:"content_mac,omitempty"`
 	CipherSHA256 string `json:"cipher_sha256,omitempty"`
+	KeyVersion   int64  `json:"key_version,omitempty"` // space key version that encrypted the content (0 means 1)
 }
 
 type ChangesResponse struct {

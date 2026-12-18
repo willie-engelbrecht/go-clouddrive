@@ -182,7 +182,7 @@ func (p *guiPrompter) Passphrase(retry bool) (string, error) {
 	ch := make(chan result, 1)
 	fyne.Do(func() {
 		e := widget.NewPasswordEntry()
-		msg := "Enter the encryption passphrase you chose when you first set up Go-CloudDrive."
+		msg := "Enter your encryption passphrase. If it was changed on another computer, enter the new one."
 		if retry {
 			msg = "That passphrase is not correct. Please try again."
 		}

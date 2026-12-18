@@ -107,9 +107,10 @@ func (e *Engine) upload(sp *space, rel string, l localInfo, idx state.Entry, kno
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 
-	mac := gcrypto.NewContentMAC(sp.macKey)
+	key := sp.keys[sp.kv]
+	mac := gcrypto.NewContentMAC(gcrypto.MACKey(key))
 	sha := sha256.New()
-	enc, err := gcrypto.NewEncryptWriter(io.MultiWriter(tmp, sha), sp.key)
+	enc, err := gcrypto.NewEncryptWriter(io.MultiWriter(tmp, sha), key)
 	if err != nil {
 		src.Close()
 		return err
@@ -128,7 +129,7 @@ func (e *Engine) upload(sp *space, rel string, l localInfo, idx state.Entry, kno
 		return errBusy
 	}
 	macHex := hex.EncodeToString(mac.Sum(nil))
-	if known && macEqual(macHex, idx.MAC) {
+	if known && kvOf(idx.KV) == sp.kv && macEqual(macHex, idx.MAC) {
 		// Only the timestamp changed.
 		idx.Size, idx.MTimeNs = l.size, l.mtimeNs
 		return e.st.Put(sp.id, rel, idx)
@@ -143,7 +144,7 @@ func (e *Engine) upload(sp *space, rel string, l localInfo, idx state.Entry, kno
 	}
 	entry, err := e.api.Upload(e.ctx, sp.id, apiclient.UploadInfo{
 		Path: rel, BaseVersion: base, PlainSize: n, CipherSize: cipherSize, MTime: l.mtimeNs / 1e6,
-		ContentMAC: macHex, CipherSHA256: hex.EncodeToString(sha.Sum(nil)),
+		ContentMAC: macHex, CipherSHA256: hex.EncodeToString(sha.Sum(nil)), KeyVersion: sp.kv,
 	}, tmp)
 	if apiclient.StatusOf(err) == http.StatusConflict {
 		// Someone else changed it first; the pull resolves the conflict.
@@ -156,7 +157,7 @@ func (e *Engine) upload(sp *space, rel string, l localInfo, idx state.Entry, kno
 	}
 	e.stats.FilesUp.Add(1)
 	e.log.Info("uploaded", "path", rel, "bytes", n, "version", entry.Version, "dur", time.Since(start).Round(time.Millisecond))
-	return e.st.Put(sp.id, rel, state.Entry{FileID: entry.ID, Version: entry.Version, Size: l.size, MTimeNs: l.mtimeNs, MAC: macHex})
+	return e.st.Put(sp.id, rel, state.Entry{FileID: entry.ID, Version: entry.Version, Size: l.size, MTimeNs: l.mtimeNs, MAC: macHex, KV: sp.kv})
 }
 
 func (e *Engine) tmpDir(sp *space) string {

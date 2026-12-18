@@ -101,8 +101,9 @@ func (a *App) buildSettings(w fyne.Window) {
 		}()
 	})
 	save.Importance = widget.HighImportance
+	passBtn := widget.NewButton("Change encryption passphrase…", func() { a.showChangePassphrase("", false) })
 	note := widget.NewLabel("Changing the sync folder starts a fresh sync into the new folder; the old folder is left as it is.")
 	note.Wrapping = fyne.TextWrapWord
 	w.SetContent(container.NewPadded(container.NewVBox(form, note, msg,
-		container.NewHBox(layoutSpacer(), widget.NewButton("Close", func() { a.visible["settings"] = false; w.Hide() }), save))))
+		container.NewHBox(passBtn, layoutSpacer(), widget.NewButton("Close", func() { a.visible["settings"] = false; w.Hide() }), save))))
 }

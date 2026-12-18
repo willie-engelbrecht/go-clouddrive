@@ -48,15 +48,18 @@ type Status struct {
 	Active    []string // paths in progress
 	LastError string
 	Online    bool
+	// Reencrypting is set while files move to a new encryption key.
+	Reencrypting bool
 }
 
-// SpaceConfig is a space to sync and its unwrapped key.
+// SpaceConfig is a space to sync and its unwrapped keys.
 type SpaceConfig struct {
-	ID       int64
-	Name     string
-	Kind     string
-	Key      []byte
-	ReadOnly bool
+	ID         int64
+	Name       string
+	Kind       string
+	Keys       map[int64][]byte // space key by version
+	KeyVersion int64            // the version new uploads use
+	ReadOnly   bool
 }
 
 type Options struct {
@@ -91,14 +94,15 @@ type Engine struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu         sync.Mutex
-	paused     bool
-	online     bool
-	lastErr    string
-	lastErrAt  time.Time
-	dirty      map[*space]map[string]bool
-	dirtyKick  chan struct{}
-	statusKick chan struct{}
+	mu           sync.Mutex
+	paused       bool
+	online       bool
+	reencrypting bool
+	lastErr      string
+	lastErrAt    time.Time
+	dirty        map[*space]map[string]bool
+	dirtyKick    chan struct{}
+	statusKick   chan struct{}
 }
 
 // New prepares an engine; Start runs it.
@@ -134,11 +138,12 @@ func New(o Options) (*Engine, error) {
 			// Shared spaces would appear as sub folders; not enabled yet.
 			continue
 		}
-		if len(sc.Key) != gcrypto.KeySize {
+		kv := kvOf(sc.KeyVersion)
+		if len(sc.Keys[kv]) != gcrypto.KeySize {
 			return nil, fmt.Errorf("no encryption key for space %q", sc.Name)
 		}
-		e.spaces = append(e.spaces, &space{id: sc.ID, name: sc.Name, root: root, key: sc.Key,
-			macKey: gcrypto.MACKey(sc.Key), readOnly: sc.ReadOnly, trigger: make(chan struct{}, 1)})
+		e.spaces = append(e.spaces, &space{id: sc.ID, name: sc.Name, root: root, keys: sc.Keys, kv: kv,
+			readOnly: sc.ReadOnly, trigger: make(chan struct{}, 1)})
 	}
 	if len(e.spaces) == 0 {
 		return nil, errors.New("no space to sync")
@@ -201,6 +206,7 @@ func (e *Engine) Start() {
 	e.goLoop(e.eventsLoop)
 	e.goLoop(e.pingLoop)
 	e.goLoop(e.statusLoop)
+	e.goLoop(e.reencryptLoop)
 	e.goLoop(func() {
 		// Scan the local folder once the server's state is known, so
 		// files that exist on both sides are matched, not conflicted.
@@ -595,7 +601,7 @@ func (e *Engine) Status() Status {
 	queued, running, active := e.q.counts()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s := Status{Queued: queued, Running: running, Active: active, Online: e.online, LastError: e.lastErr}
+	s := Status{Queued: queued, Running: running, Active: active, Online: e.online, LastError: e.lastErr, Reencrypting: e.reencrypting}
 	switch {
 	case e.paused:
 		s.State = Paused
@@ -642,7 +648,7 @@ func (e *Engine) statusLoop() {
 }
 
 func sameStatus(a, b Status) bool {
-	return a.State == b.State && a.Queued == b.Queued && a.Running == b.Running && a.LastError == b.LastError &&
+	return a.State == b.State && a.Reencrypting == b.Reencrypting && a.Queued == b.Queued && a.Running == b.Running && a.LastError == b.LastError &&
 		a.Online == b.Online && strings.Join(a.Active, "\x00") == strings.Join(b.Active, "\x00")
 }
 

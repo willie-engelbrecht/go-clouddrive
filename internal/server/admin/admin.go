@@ -121,6 +121,7 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/users/{id}", a.auth(a.updateUser))
 	mux.HandleFunc("POST /admin/users/{id}/delete", a.auth(a.deleteUser))
 	mux.HandleFunc("POST /admin/users/{id}/reset-keys", a.auth(a.resetKeys))
+	mux.HandleFunc("POST /admin/users/{id}/key-change", a.auth(a.requestKeyChange))
 	mux.HandleFunc("GET /admin/tokens", a.auth(a.tokens))
 	mux.HandleFunc("POST /admin/tokens", a.auth(a.createToken))
 	mux.HandleFunc("POST /admin/tokens/{id}/revoke", a.auth(a.revokeToken))
@@ -559,6 +560,16 @@ func (a *Admin) deleteUser(w http.ResponseWriter, r *http.Request) {
 func (a *Admin) resetKeys(w http.ResponseWriter, r *http.Request) {
 	err := a.Store.ResetKeys(r.Context(), idParam(r))
 	back(w, r, "/admin/users", err, "Encryption reset. The user's devices must sign in again and choose a new passphrase.")
+}
+
+func (a *Admin) requestKeyChange(w http.ResponseWriter, r *http.Request) {
+	mode := r.FormValue("mode")
+	err := a.Store.RequestKeyChange(r.Context(), idParam(r), mode)
+	msg := "Request cancelled."
+	if mode != "" {
+		msg = "Requested. The user's next signed-in device asks them for a new passphrase."
+	}
+	back(w, r, "/admin/users", err, msg)
 }
 
 func (a *Admin) tokens(w http.ResponseWriter, r *http.Request) {

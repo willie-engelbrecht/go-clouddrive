@@ -89,8 +89,21 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 // unwrapped space keys. They are stored in the OS keyring when available,
 // otherwise in a file only the user can read.
 type Secrets struct {
-	Session   string           `json:"session"`
-	SpaceKeys map[int64][]byte `json:"space_keys"`
+	Session string `json:"session"`
+	// Keys holds each space's keys by version; Current the version new
+	// uploads use; KeyEpoch the server's key epoch they belong to.
+	Keys     map[int64]map[int64][]byte `json:"keys"`
+	Current  map[int64]int64            `json:"current"`
+	KeyEpoch int64                      `json:"key_epoch"`
+
+	// SpaceKeys is how versions before key versions stored the (version 1)
+	// keys; read once and converted.
+	SpaceKeys map[int64][]byte `json:"space_keys,omitempty"`
+}
+
+// NewSecrets returns empty secrets.
+func NewSecrets() *Secrets {
+	return &Secrets{Keys: map[int64]map[int64][]byte{}, Current: map[int64]int64{}}
 }
 
 const keyringService = "Go-CloudDrive"
@@ -101,7 +114,7 @@ func (c *Config) secretsFile() string { return filepath.Join(c.dir, "secrets.jso
 
 // LoadSecrets returns the stored secrets, or empty ones if none are stored.
 func (c *Config) LoadSecrets() (*Secrets, error) {
-	s := &Secrets{SpaceKeys: map[int64][]byte{}}
+	s := NewSecrets()
 	raw, err := keyringGet(keyringService, c.keyringUser())
 	if err != nil {
 		b, ferr := os.ReadFile(c.secretsFile())
@@ -116,9 +129,19 @@ func (c *Config) LoadSecrets() (*Secrets, error) {
 	if err := json.Unmarshal([]byte(raw), s); err != nil {
 		return nil, err
 	}
-	if s.SpaceKeys == nil {
-		s.SpaceKeys = map[int64][]byte{}
+	if s.Keys == nil {
+		s.Keys = map[int64]map[int64][]byte{}
 	}
+	if s.Current == nil {
+		s.Current = map[int64]int64{}
+	}
+	for id, k := range s.SpaceKeys {
+		if s.Keys[id] == nil {
+			s.Keys[id] = map[int64][]byte{1: k}
+			s.Current[id] = 1
+		}
+	}
+	s.SpaceKeys = nil
 	return s, nil
 }
 

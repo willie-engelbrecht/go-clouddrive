@@ -19,7 +19,9 @@ File contents are encrypted on the client; the server only stores ciphertext.
   gets its own key and is encrypted with AES-256-GCM in 1 MiB chunks. The
   server never sees the passphrase or any key, so **a forgotten passphrase
   cannot be recovered** (an admin can only "Reset keys", which makes the
-  existing files unreadable).
+  existing files unreadable). A signed-in computer can set a new passphrase
+  without the old one, though, and can also re-encrypt every file with new
+  keys (see [Changing the passphrase](#changing-the-passphrase)).
 - **Integrity**: the server checks the SHA-256 of every uploaded ciphertext;
   the client checks it again on download and verifies a keyed MAC of the
   plaintext before a file is put in place.
@@ -131,7 +133,10 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
   The **Device** filter shows one device instead of all: its traffic, latency
   and transfers, and the files of its user. Per-device history starts with
   the server version that added the filter.
-- **Users** – create, disable, set read-only, set quota, reset keys, delete.
+- **Users** – create, disable, set read-only, set quota, reset keys, delete,
+  and ask a user for a new encryption passphrase (optionally with
+  re-encryption of all files). The column shows a pending request and how many
+  files still wait to be re-encrypted.
 - **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
 - **Devices** (with the client version each one runs), **Volumes** and
   **Transfers** (searchable by file name).
@@ -297,6 +302,7 @@ gocd [--config-dir DIR] login --server URL --user NAME --token TOKEN [--sync-dir
 gocd [--config-dir DIR] run --headless        sync without a GUI
 gocd [--config-dir DIR] status
 gocd [--config-dir DIR] logout
+gocd [--config-dir DIR] change-passphrase [--reencrypt]
 ```
 
 The passphrase is read from the terminal, or from `GOCD_PASSPHRASE`.
@@ -304,6 +310,32 @@ Configuration lives in the OS config dir (`%AppData%\GoCloudDrive`,
 `~/.config/GoCloudDrive`). Secrets go into the OS keyring when one is available
 (`GOCD_NO_KEYRING=1` uses a 0600 file instead). `status` reads the local
 database, so it only works while no client is running for that config dir.
+
+### Changing the passphrase
+
+**Settings → Change encryption passphrase…** (or `gocd change-passphrase`)
+sets a new passphrase from a computer that is signed in. The old passphrase is
+not needed, because that computer already holds the keys. This is also the fix
+when another computer does not accept the passphrase: change it on a computer
+that works, then use the new one. A new master key replaces the old one, and
+the server only ever sees keys wrapped with the new passphrase.
+
+With **Also re-encrypt all my files** (`--reencrypt`) each space also gets a
+new key. New uploads use it at once. Every running client that has the new key
+then works through the older files in the background: download, decrypt,
+encrypt with the new key, upload. This is streamed, so no plaintext is written
+to disk, and the tray shows "Re-encrypting files…". A file changed meanwhile
+is skipped, because its new version already uses the new key. Each file
+records the key version that encrypted it. The server keeps old key versions
+while any file still uses them and drops them hourly once none does.
+
+Other computers notice within 30 seconds. If they now need a key they lack,
+they ask for the new passphrase and carry on; files that were only
+re-encrypted are recognised by their content and not downloaded again.
+
+An administrator can ask for a change on the **Users** page. The user's
+signed-in computer then opens the change window (at most once an hour). The
+server never does the change itself, because it has no keys.
 
 ### Conflicts
 

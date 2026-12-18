@@ -22,7 +22,22 @@
       <td class="num">{{.FileCount}}</td>
       <td>{{bytes .UsedBytes}}{{if gt .QuotaBytes 0}} of {{bytes .QuotaBytes}}<div class="bar"><span style="width:{{pct .UsedBytes .QuotaBytes}}%"></span></div>{{end}}</td>
       <td class="num">{{.DeviceCount}}</td>
-      <td>{{if .HasKeys}}<span class="badge good">set up</span>{{else}}<span class="badge">not yet</span>{{end}}</td>
+      <td>{{if .HasKeys}}<span class="badge good">set up</span>{{else}}<span class="badge">not yet</span>{{end}}
+        {{if eq .KeyChange "passphrase"}}<span class="badge warn" title="The user's next signed-in device asks for a new passphrase">new passphrase requested</span>{{end}}
+        {{if eq .KeyChange "reencrypt"}}<span class="badge warn" title="The user's next signed-in device asks for a new passphrase and re-encrypts every file">re-encryption requested</span>{{end}}
+        {{if gt .OldKeyFiles 0}}<span class="badge warn">re-encrypting: {{.OldKeyFiles}} files left</span>{{end}}
+        {{if .HasKeys}}
+        <form method="post" action="/admin/users/{{.ID}}/key-change" class="row" style="margin-top:4px">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <select name="mode" title="A signed-in device of the user makes the change; the server never sees the keys">
+            <option value="passphrase" {{if eq .KeyChange "passphrase"}}selected{{end}}>Ask for new passphrase</option>
+            <option value="reencrypt" {{if eq .KeyChange "reencrypt"}}selected{{end}}>New passphrase + re-encrypt files</option>
+            {{if .KeyChange}}<option value="">Cancel request</option>{{end}}
+          </select>
+          <button class="ghost" type="submit">Request</button>
+        </form>
+        {{end}}
+      </td>
       <td>
         <form method="post" action="/admin/users/{{.ID}}" class="row">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -35,7 +50,6 @@
       </td>
       <td style="white-space:nowrap">
         <a class="btn" href="/admin/tokens?user={{.ID}}" style="padding:5px 10px">Token</a>
-        <a href="/admin/files?user={{.ID}}">Files</a>
         <form method="post" action="/admin/users/{{.ID}}/reset-keys" class="inline" onsubmit="return confirm('Reset encryption for {{.Username}}? ALL of this user\'s files are deleted, because they cannot be decrypted without the passphrase.')">
           <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit" title="Use when the user lost their passphrase">Reset keys</button></form>
         <form method="post" action="/admin/users/{{.ID}}/delete" class="inline" onsubmit="return confirm('Delete user {{.Username}} and all their files?')">

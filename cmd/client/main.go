@@ -4,6 +4,7 @@
 //	gocd run --headless       sync without a user interface
 //	gocd login --server URL --user NAME --token TOKEN [--sync-dir DIR] [--trust-cert]
 //	gocd logout
+//	gocd change-passphrase [--reencrypt]
 //	gocd status
 //
 // The encryption passphrase is asked on the terminal, or taken from the
@@ -53,8 +54,10 @@ func main() {
 		err = logout(cfgDir)
 	case "status":
 		err = status(cfgDir)
+	case "change-passphrase":
+		err = changePassphrase(cfgDir, args)
 	default:
-		err = fmt.Errorf("unknown command %q (gui, run, login, logout, status)", cmd)
+		err = fmt.Errorf("unknown command %q (gui, run, login, logout, status, change-passphrase)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -97,8 +100,28 @@ func runHeadless(cfgDir string, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	<-ctx.Done()
-	return nil
+	// Notice passphrase changes made on other devices; a new key is
+	// unlocked with GOCD_PASSPHRASE or a terminal prompt.
+	p := &termPrompter{in: bufio.NewReader(os.Stdin)}
+	warned := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(30 * time.Second):
+		}
+		req, err := c.CheckKeys(ctx, p)
+		if err != nil {
+			log.Warn("check encryption keys", "err", err)
+		} else if req != warned {
+			warned = req
+			if req == "reencrypt" {
+				log.Warn("your administrator asked for a new encryption passphrase: run gocd change-passphrase --reencrypt")
+			} else if req != "" {
+				log.Warn("your administrator asked for a new encryption passphrase: run gocd change-passphrase")
+			}
+		}
+	}
 }
 
 // termPrompter asks questions on the terminal.
@@ -223,5 +246,50 @@ func status(cfgDir string) error {
 	s := c.Status()
 	fmt.Printf("Server:      %s\nUser:        %s\nSigned in:   %v\nSync folder: %s\n", c.Cfg.ServerURL, c.Cfg.Username, s.LoggedIn, c.Cfg.SyncDir)
 	fmt.Printf("Uploaded:    %d bytes\nDownloaded:  %d bytes\n", c.Stats.TotalUp.Load(), c.Stats.TotalDown.Load())
+	return nil
+}
+
+func changePassphrase(cfgDir string, args []string) error {
+	fs := flag.NewFlagSet("change-passphrase", flag.ExitOnError)
+	reencrypt := fs.Bool("reencrypt", false, "also re-encrypt every file with new keys (done in the background while syncing)")
+	fs.Parse(args)
+	c, err := core.Open(cfgDir, newLogger(cfgDir, false))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if !c.LoggedIn() {
+		return core.ErrNotLoggedIn
+	}
+	p := &termPrompter{in: bufio.NewReader(os.Stdin)}
+	var pass string
+	for {
+		a, err := p.read("New passphrase (min. 8 characters): ")
+		if err != nil {
+			return err
+		}
+		if os.Getenv("GOCD_PASSPHRASE") != "" {
+			pass = a
+			break
+		}
+		b, err := p.read("Repeat passphrase: ")
+		if err != nil {
+			return err
+		}
+		if a == b {
+			pass = a
+			break
+		}
+		fmt.Println("The passphrases differ.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := c.ChangePassphrase(ctx, pass, *reencrypt); err != nil {
+		return err
+	}
+	fmt.Println("Encryption passphrase changed. Use the new one on your other devices.")
+	if *reencrypt {
+		fmt.Println("Files are re-encrypted in the background by a running client (gocd run, or the tray app).")
+	}
 	return nil
 }

@@ -284,6 +284,17 @@ func (c *Client) PutKeys(ctx context.Context, k *proto.Keys) error {
 	return c.doJSON(ctx, "PUT", "/keys", k, nil)
 }
 
+// ChangeKeys replaces the passphrase-wrapped keys (see proto.KeyChange).
+func (c *Client) ChangeKeys(ctx context.Context, k *proto.KeyChange) error {
+	return c.doJSON(ctx, "POST", "/keys/change", k, nil)
+}
+
+// OldKeyFiles lists files of a space still encrypted with an older key.
+func (c *Client) OldKeyFiles(ctx context.Context, space, after int64) ([]proto.FileEntry, error) {
+	var out []proto.FileEntry
+	return out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/old-key-files?after=%d&limit=200", space, after), nil, &out)
+}
+
 func (c *Client) Changes(ctx context.Context, space, since int64) (*proto.ChangesResponse, error) {
 	var out proto.ChangesResponse
 	return &out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/changes?since=%d&limit=1000", space, since), nil, &out)
@@ -298,6 +309,7 @@ type UploadInfo struct {
 	MTime        int64 // unix ms
 	ContentMAC   string
 	CipherSHA256 string
+	KeyVersion   int64 // space key version that encrypted it
 }
 
 // Upload sends encrypted content read from body.
@@ -313,6 +325,7 @@ func (c *Client) Upload(ctx context.Context, space int64, info UploadInfo, body 
 	req.Header.Set(proto.HeaderMTime, strconv.FormatInt(info.MTime, 10))
 	req.Header.Set(proto.HeaderContentMAC, info.ContentMAC)
 	req.Header.Set(proto.HeaderCipherSHA256, info.CipherSHA256)
+	req.Header.Set(proto.HeaderKeyVersion, strconv.FormatInt(max(info.KeyVersion, 1), 10))
 	resp, err := c.send(req)
 	if err != nil {
 		return nil, err

@@ -23,6 +23,7 @@ type Entry struct {
 	Size    int64  `json:"s,omitempty"`
 	MTimeNs int64  `json:"m,omitempty"` // local modification time when synced
 	MAC     string `json:"h,omitempty"` // content MAC
+	KV      int64  `json:"k,omitempty"` // space key version the MAC was made with (0 means 1)
 }
 
 // Record is one finished (or failed) transfer.

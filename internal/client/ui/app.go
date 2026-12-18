@@ -85,6 +85,7 @@ func Run(cfgDir string, log *slog.Logger, show string) error {
 		// Tell an updating predecessor that this version is up (see package update).
 		os.WriteFile(filepath.Join(cfgDir, update.Marker), []byte(version.Version), 0o600)
 		go a.updateLoop()
+		go a.keysLoop()
 		a.updateStatus(c.Status())
 		if c.LoggedIn() {
 			go a.startSync()
@@ -160,6 +161,9 @@ func (a *App) updateStatus(s core.Status) {
 		switch s.State {
 		case syncengine.Synced:
 			icon, label = "synced", "Up to date"
+			if s.Reencrypting {
+				icon, label = "syncing", "Re-encrypting files…"
+			}
 		case syncengine.Syncing:
 			icon = "syncing"
 			n := s.Queued + s.Running

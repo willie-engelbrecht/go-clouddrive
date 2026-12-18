@@ -41,6 +41,8 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"/spaces", a.auth(a.spaces))
 	mux.HandleFunc("GET "+p+"/keys", a.auth(a.getKeys))
 	mux.HandleFunc("PUT "+p+"/keys", a.auth(a.putKeys))
+	mux.HandleFunc("POST "+p+"/keys/change", a.auth(a.changeKeys))
+	mux.HandleFunc("GET "+p+"/spaces/{sid}/old-key-files", a.auth(a.space(false, a.oldKeyFiles)))
 	mux.HandleFunc("GET "+p+"/spaces/{sid}/changes", a.auth(a.space(false, a.changes)))
 	mux.HandleFunc("PUT "+p+"/spaces/{sid}/files", a.auth(a.space(true, a.upload)))
 	mux.HandleFunc("DELETE "+p+"/spaces/{sid}/files", a.auth(a.space(true, a.deleteFile)))
@@ -86,6 +88,9 @@ func writeDBErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, "conflict")
 	case errors.Is(err, db.ErrExists):
 		writeErr(w, http.StatusConflict, "already exists")
+	case errors.Is(err, db.ErrKeyVersion):
+		// Not 409: the client must refresh its keys, not resolve a conflict.
+		writeErr(w, http.StatusPreconditionFailed, err.Error())
 	default:
 		slog.Error("api", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal error")
@@ -246,6 +251,41 @@ func (a *API) putKeys(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// changeKeys stores a new passphrase-wrapped key set made by a client.
+func (a *API) changeKeys(w http.ResponseWriter, r *http.Request) {
+	var kc proto.KeyChange
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&kc); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	err := a.Store.ChangeKeys(r.Context(), session(r).UserID, &kc)
+	switch {
+	case errors.Is(err, db.ErrConflict):
+		writeErr(w, http.StatusConflict, "the encryption keys changed meanwhile; unlock with the current passphrase and try again")
+	case errors.Is(err, db.ErrBadKeyChange):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		writeDBErr(w, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// oldKeyFiles lists files still encrypted with an older space key.
+func (a *API) oldKeyFiles(w http.ResponseWriter, r *http.Request) {
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	out, err := a.Store.OldKeyFiles(r.Context(), spaceOf(r).ID, after, limit)
+	if err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (a *API) changes(w http.ResponseWriter, r *http.Request) {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -274,7 +314,11 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 	mtime, err2 := strconv.ParseInt(r.Header.Get(proto.HeaderMTime), 10, 64)
 	sha := strings.ToLower(r.Header.Get(proto.HeaderCipherSHA256))
 	mac := strings.ToLower(r.Header.Get(proto.HeaderContentMAC))
-	if err1 != nil || err2 != nil || len(sha) != 64 || len(mac) != 64 || plainSize < 0 {
+	keyVersion, err3 := int64(0), error(nil)
+	if h := r.Header.Get(proto.HeaderKeyVersion); h != "" {
+		keyVersion, err3 = strconv.ParseInt(h, 10, 64)
+	}
+	if err1 != nil || err2 != nil || err3 != nil || keyVersion < 0 || len(sha) != 64 || len(mac) != 64 || plainSize < 0 {
 		writeErr(w, http.StatusBadRequest, "missing or bad upload headers")
 		return
 	}
@@ -333,7 +377,7 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 	entry, seq, err := a.Store.CommitUpload(r.Context(), db.Upload{
 		SpaceID: sp.ID, UserID: s.UserID, DeviceID: s.DeviceID, Path: p, BaseVersion: base,
 		Size: plainSize, CipherSize: cipherSize, MTime: mtime, ContentMAC: mac, CipherSHA256: sha,
-		BlobID: blob.ID, VolumeID: vol.ID,
+		BlobID: blob.ID, VolumeID: vol.ID, KeyVersion: keyVersion,
 	})
 	if err != nil {
 		blob.Discard()

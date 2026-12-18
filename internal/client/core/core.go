@@ -124,7 +124,7 @@ func (c *Client) Close() {
 
 // LoggedIn reports whether a session and keys are stored.
 func (c *Client) LoggedIn() bool {
-	return c.secrets.Session != "" && len(c.secrets.SpaceKeys) > 0 && c.Cfg.ServerURL != ""
+	return c.secrets.Session != "" && len(c.secrets.Keys) > 0 && c.Cfg.ServerURL != ""
 }
 
 // API returns the server client (nil when logged out).
@@ -175,7 +175,7 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 		}
 		return err
 	}
-	keys, err := c.unlockKeys(ctx, api, resp.Spaces, p)
+	sec, err := c.unlockKeys(ctx, api, resp.Spaces, p)
 	if err != nil {
 		api.Logout(context.WithoutCancel(ctx))
 		return err
@@ -191,7 +191,7 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 	if err := c.Cfg.Save(); err != nil {
 		return err
 	}
-	sec := &config.Secrets{Session: resp.Session, SpaceKeys: keys}
+	sec.Session = resp.Session
 	if err := c.Cfg.SaveSecrets(sec); err != nil {
 		return err
 	}
@@ -203,7 +203,10 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 	return nil
 }
 
-func (c *Client) unlockKeys(ctx context.Context, api *apiclient.Client, spaces []proto.Space, p Prompter) (map[int64][]byte, error) {
+// unlockKeys asks for the passphrase and unwraps every space key version
+// the server holds. On the first device it creates the master key, and it
+// creates space keys where missing.
+func (c *Client) unlockKeys(ctx context.Context, api *apiclient.Client, spaces []proto.Space, p Prompter) (*config.Secrets, error) {
 	k, err := api.GetKeys(ctx)
 	if err != nil {
 		return nil, err
@@ -220,32 +223,23 @@ func (c *Client) unlockKeys(ctx context.Context, api *apiclient.Client, spaces [
 		if upload.WrappedMasterKey, err = gcrypto.Wrap(gcrypto.DeriveKEK(pass, upload.Salt), master); err != nil {
 			return nil, err
 		}
-	} else {
-		for attempt := 0; ; attempt++ {
-			if attempt == 5 {
-				return nil, errors.New("wrong passphrase")
-			}
-			pass, err := p.Passphrase(attempt > 0)
-			if err != nil {
-				return nil, err
-			}
-			master, err = gcrypto.Unwrap(gcrypto.DeriveKEK(pass, k.Salt), k.WrappedMasterKey)
-			if err == nil {
-				break
-			}
-			if !errors.Is(err, gcrypto.ErrWrongKey) {
-				return nil, err
-			}
-		}
+	} else if master, err = unlockMaster(k, p); err != nil {
+		return nil, err
 	}
-	out := map[int64][]byte{}
+	sec := config.NewSecrets()
+	sec.KeyEpoch = k.Epoch
 	for _, sp := range spaces {
-		if w, ok := k.SpaceKeys[sp.ID]; ok {
-			key, err := gcrypto.Unwrap(master, w)
-			if err != nil {
-				return nil, fmt.Errorf("space %q: %w", sp.Name, err)
+		cur := max(k.CurrentVersions[sp.ID], 1)
+		sec.Current[sp.ID] = cur
+		sec.Keys[sp.ID] = map[int64][]byte{}
+		if vers := k.SpaceKeyVersions[sp.ID]; len(vers) > 0 {
+			for v, w := range vers {
+				key, err := gcrypto.Unwrap(master, w)
+				if err != nil {
+					return nil, fmt.Errorf("space %q: %w", sp.Name, err)
+				}
+				sec.Keys[sp.ID][v] = key
 			}
-			out[sp.ID] = key
 			continue
 		}
 		key := gcrypto.NewKey()
@@ -254,7 +248,7 @@ func (c *Client) unlockKeys(ctx context.Context, api *apiclient.Client, spaces [
 			return nil, err
 		}
 		upload.SpaceKeys[sp.ID] = w
-		out[sp.ID] = key
+		sec.Keys[sp.ID][cur] = key
 	}
 	if len(upload.WrappedMasterKey) > 0 || len(upload.SpaceKeys) > 0 {
 		if err := api.PutKeys(ctx, upload); err != nil {
@@ -264,7 +258,174 @@ func (c *Client) unlockKeys(ctx context.Context, api *apiclient.Client, spaces [
 			return nil, err
 		}
 	}
-	return out, nil
+	return sec, nil
+}
+
+// unlockMaster asks for the passphrase until it unwraps the master key.
+func unlockMaster(k *proto.Keys, p Prompter) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		if attempt == 5 {
+			return nil, errors.New("wrong passphrase")
+		}
+		pass, err := p.Passphrase(attempt > 0)
+		if err != nil {
+			return nil, err
+		}
+		master, err := gcrypto.Unwrap(gcrypto.DeriveKEK(pass, k.Salt), k.WrappedMasterKey)
+		if err == nil {
+			return master, nil
+		}
+		if !errors.Is(err, gcrypto.ErrWrongKey) {
+			return nil, err
+		}
+	}
+}
+
+// CheckKeys compares this device's keys with the server's. If the
+// passphrase was changed on another device and this one lacks a key it now
+// needs (after a re-encryption), it asks for the new passphrase and restarts
+// syncing. It returns the change an administrator requested, if any
+// ("passphrase" or "reencrypt").
+func (c *Client) CheckKeys(ctx context.Context, p Prompter) (string, error) {
+	c.mu.Lock()
+	api, sec := c.api, c.secrets
+	c.mu.Unlock()
+	if api == nil {
+		return "", ErrNotLoggedIn
+	}
+	k, err := api.GetKeys(ctx)
+	if err != nil {
+		return "", err
+	}
+	if k.Epoch == sec.KeyEpoch {
+		return k.ChangeRequested, nil
+	}
+	if !missingKeys(k, sec) {
+		// Only the passphrase changed: the keys this device holds still work.
+		c.mu.Lock()
+		c.secrets.KeyEpoch = k.Epoch
+		err := c.Cfg.SaveSecrets(c.secrets)
+		c.mu.Unlock()
+		return k.ChangeRequested, err
+	}
+	c.Log.Info("encryption keys changed on another device; asking for the new passphrase")
+	master, err := unlockMaster(k, p)
+	if err != nil {
+		return "", err
+	}
+	next := config.NewSecrets()
+	next.Session, next.KeyEpoch = sec.Session, k.Epoch
+	for sid, vers := range k.SpaceKeyVersions {
+		next.Keys[sid] = map[int64][]byte{}
+		next.Current[sid] = max(k.CurrentVersions[sid], 1)
+		for v, w := range vers {
+			key, err := gcrypto.Unwrap(master, w)
+			if err != nil {
+				return "", err
+			}
+			next.Keys[sid][v] = key
+		}
+	}
+	if err := c.replaceSecrets(next); err != nil {
+		return "", err
+	}
+	return k.ChangeRequested, nil
+}
+
+// missingKeys reports whether the server lists a space key version sec lacks.
+func missingKeys(k *proto.Keys, sec *config.Secrets) bool {
+	for sid, vers := range k.SpaceKeyVersions {
+		for v := range vers {
+			if sec.Keys[sid][v] == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// replaceSecrets stores new keys and restarts syncing with them.
+func (c *Client) replaceSecrets(sec *config.Secrets) error {
+	if err := c.Cfg.SaveSecrets(sec); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	running := c.engine != nil
+	c.secrets = sec
+	c.mu.Unlock()
+	if running {
+		c.Stop()
+		return c.Start()
+	}
+	return nil
+}
+
+// ChangePassphrase sets a new encryption passphrase, using the keys this
+// device holds; the old passphrase is not needed. A new master key replaces
+// the old one, so other devices ask for the new passphrase when they need a
+// key they lack. With reencrypt, each space this user owns also gets a new
+// key: new uploads use it, and the sync engine re-encrypts the existing
+// files in the background.
+func (c *Client) ChangePassphrase(ctx context.Context, pass string, reencrypt bool) error {
+	c.mu.Lock()
+	api, sec, spaces := c.api, c.secrets, c.spaces
+	c.mu.Unlock()
+	if api == nil {
+		return ErrNotLoggedIn
+	}
+	if len(pass) < 8 {
+		return errors.New("the passphrase needs at least 8 characters")
+	}
+	if spaces == nil {
+		var err error
+		if spaces, err = api.Spaces(ctx); err != nil {
+			return err
+		}
+	}
+	k, err := api.GetKeys(ctx)
+	if err != nil {
+		return err
+	}
+	if k.Epoch != sec.KeyEpoch && missingKeys(k, sec) {
+		// Another device re-encrypted first: catch up before changing.
+		return errors.New("the encryption keys were changed on another device; wait for this device to ask for the new passphrase, then try again")
+	}
+	next := config.NewSecrets()
+	next.Session = sec.Session
+	kc := &proto.KeyChange{Epoch: k.Epoch, Salt: gcrypto.NewSalt(), SpaceKeys: map[int64]map[int64][]byte{},
+		CurrentVersions: map[int64]int64{}}
+	master := gcrypto.NewKey()
+	if kc.WrappedMasterKey, err = gcrypto.Wrap(gcrypto.DeriveKEK(pass, kc.Salt), master); err != nil {
+		return err
+	}
+	for _, sp := range spaces {
+		keys := map[int64][]byte{}
+		for v, key := range sec.Keys[sp.ID] {
+			keys[v] = key
+		}
+		cur := max(sec.Current[sp.ID], 1)
+		if reencrypt && sp.Role == "owner" {
+			cur++
+			keys[cur] = gcrypto.NewKey()
+		}
+		kc.CurrentVersions[sp.ID] = cur
+		kc.SpaceKeys[sp.ID] = map[int64][]byte{}
+		for v, key := range keys {
+			if kc.SpaceKeys[sp.ID][v], err = gcrypto.Wrap(master, key); err != nil {
+				return err
+			}
+		}
+		next.Keys[sp.ID], next.Current[sp.ID] = keys, cur
+	}
+	if err := api.ChangeKeys(ctx, kc); err != nil {
+		if apiclient.StatusOf(err) == http.StatusConflict {
+			return errors.New("the encryption keys were changed on another device meanwhile; try again in a minute")
+		}
+		return err
+	}
+	next.KeyEpoch = k.Epoch + 1
+	c.Log.Info("encryption passphrase changed", "reencrypt", reencrypt)
+	return c.replaceSecrets(next)
 }
 
 // Logout signs this device out. Local files are kept.
@@ -273,7 +434,7 @@ func (c *Client) Logout(ctx context.Context) error {
 	c.mu.Lock()
 	api := c.api
 	c.api = nil
-	c.secrets = &config.Secrets{SpaceKeys: map[int64][]byte{}}
+	c.secrets = config.NewSecrets()
 	c.mu.Unlock()
 	if api != nil {
 		lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -307,7 +468,7 @@ func (c *Client) Start() error {
 		}
 		if err != nil {
 			// Offline: use the spaces we have keys for and sync when back.
-			for id := range c.secrets.SpaceKeys {
+			for id := range c.secrets.Keys {
 				sp = append(sp, proto.Space{ID: id, Name: "My Drive", Kind: "personal"})
 			}
 		}
@@ -315,7 +476,8 @@ func (c *Client) Start() error {
 	}
 	var scs []syncengine.SpaceConfig
 	for _, sp := range c.spaces {
-		scs = append(scs, syncengine.SpaceConfig{ID: sp.ID, Name: sp.Name, Kind: sp.Kind, Key: c.secrets.SpaceKeys[sp.ID], ReadOnly: sp.ReadOnly})
+		scs = append(scs, syncengine.SpaceConfig{ID: sp.ID, Name: sp.Name, Kind: sp.Kind, Keys: c.secrets.Keys[sp.ID],
+			KeyVersion: c.secrets.Current[sp.ID], ReadOnly: sp.ReadOnly})
 	}
 	host, _ := os.Hostname()
 	e, err := syncengine.New(syncengine.Options{

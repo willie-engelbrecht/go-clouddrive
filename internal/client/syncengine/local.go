@@ -27,9 +27,9 @@ const TmpDirName = ".gocd-tmp"
 type space struct {
 	id       int64
 	name     string
-	root     string // absolute local folder
-	key      []byte
-	macKey   []byte
+	root     string           // absolute local folder
+	keys     map[int64][]byte // space key by version
+	kv       int64            // the version new uploads use
 	readOnly bool
 	trigger  chan struct{} // ask the puller to fetch changes
 }
@@ -149,14 +149,30 @@ func (s *space) scan(rel string) (map[string]localInfo, error) {
 	return out, err
 }
 
-// hashFile returns the content MAC of a local file.
-func (s *space) hashFile(rel string) (string, error) {
+var errNoKey = errors.New("this device does not have the file's encryption key; unlock it with the current passphrase")
+
+// keyFor returns the space key of a version (0 means 1).
+func (s *space) keyFor(v int64) ([]byte, error) {
+	if k := s.keys[kvOf(v)]; k != nil {
+		return k, nil
+	}
+	return nil, errNoKey
+}
+
+func kvOf(v int64) int64 { return max(v, 1) }
+
+// hashFile returns the content MAC of a local file under key version kv.
+func (s *space) hashFile(rel string, kv int64) (string, error) {
+	key, err := s.keyFor(kv)
+	if err != nil {
+		return "", err
+	}
 	f, err := os.Open(s.abs(rel))
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	m := gcrypto.NewContentMAC(s.macKey)
+	m := gcrypto.NewContentMAC(gcrypto.MACKey(key))
 	if _, err := io.Copy(m, f); err != nil {
 		return "", err
 	}
@@ -358,13 +374,15 @@ func (e *Engine) detectFileMoves(sp *space, local map[string]localInfo, known ma
 		if len(cands) == 0 {
 			continue
 		}
-		mac, err := sp.hashFile(to)
-		if err != nil {
-			continue
-		}
+		macs := map[int64]string{} // by key version; "" if unreadable
 		for i, from := range cands {
 			k := known[from]
-			if !macEqual(k.MAC, mac) {
+			mac, ok := macs[kvOf(k.KV)]
+			if !ok {
+				mac, _ = sp.hashFile(to, k.KV)
+				macs[kvOf(k.KV)] = mac
+			}
+			if mac == "" || !macEqual(k.MAC, mac) {
 				continue
 			}
 			if err := e.moveRemote(sp, from, to, k.Version, local); err != nil {
@@ -394,7 +412,7 @@ func (e *Engine) moveRemote(sp *space, from, to string, baseVersion int64, local
 		prev := old[from+suffix]
 		l := local[en.Path]
 		e.st.Put(sp.id, en.Path, state.Entry{FileID: en.ID, Version: en.Version, IsDir: en.IsDir,
-			Size: l.size, MTimeNs: l.mtimeNs, MAC: prev.MAC})
+			Size: l.size, MTimeNs: l.mtimeNs, MAC: prev.MAC, KV: prev.KV})
 	}
 	e.log.Info("moved", "from", from, "to", to)
 	return nil

@@ -75,6 +75,11 @@ func (s *Server) RunBackground(ctx context.Context) {
 			if err := s.Store.PurgeMetrics(ctx, time.Now().Add(-db.MetricsRetention)); err != nil {
 				slog.Error("purge old metrics", "err", err)
 			}
+			if n, err := s.Store.PruneSpaceKeys(ctx); err != nil {
+				slog.Error("prune old space keys", "err", err)
+			} else if n > 0 {
+				slog.Info("pruned old space keys", "count", n)
+			}
 			select {
 			case <-ctx.Done():
 				return

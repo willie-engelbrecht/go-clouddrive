@@ -86,16 +86,17 @@ func (e *Engine) pull(o *op) error {
 		exists = false
 	}
 	if exists {
-		switch {
-		case known && l.unchanged(idx):
+		unchanged := known && l.unchanged(idx)
+		if unchanged && kvOf(idx.KV) == kvOf(en.KeyVersion) {
 			if macEqual(idx.MAC, en.ContentMAC) {
 				// Same content (e.g. a move or our own echo): no download.
 				idx.FileID, idx.Version = en.ID, en.Version
 				return e.st.Put(sp.id, rel, idx)
 			}
-		default:
-			// Local file unknown to the index, or edited here.
-			mac, err := sp.hashFile(rel)
+		} else {
+			// Local file unknown to the index, edited here, or indexed
+			// under another key version (the file was re-encrypted).
+			mac, err := sp.hashFile(rel, en.KeyVersion)
 			if err != nil {
 				if isSharingViolation(err) {
 					return errBusy
@@ -103,10 +104,13 @@ func (e *Engine) pull(o *op) error {
 				return err
 			}
 			if macEqual(mac, en.ContentMAC) {
-				return e.st.Put(sp.id, rel, state.Entry{FileID: en.ID, Version: en.Version, Size: l.size, MTimeNs: l.mtimeNs, MAC: mac})
+				return e.st.Put(sp.id, rel, state.Entry{FileID: en.ID, Version: en.Version, Size: l.size, MTimeNs: l.mtimeNs,
+					MAC: mac, KV: kvOf(en.KeyVersion)})
 			}
-			if err := e.keepConflict(sp, rel); err != nil {
-				return err
+			if !unchanged {
+				if err := e.keepConflict(sp, rel); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -133,6 +137,10 @@ func (e *Engine) keepConflict(sp *space, rel string) error {
 func (e *Engine) download(sp *space, en proto.FileEntry) error {
 	start := time.Now()
 	rel := en.Path
+	key, err := sp.keyFor(en.KeyVersion)
+	if err != nil {
+		return err
+	}
 	body, err := e.api.Download(e.ctx, sp.id, en.ID, en.Version)
 	if apiclient.StatusOf(err) == http.StatusGone {
 		return nil // replaced meanwhile; the newer change arrives separately
@@ -150,12 +158,12 @@ func (e *Engine) download(sp *space, en proto.FileEntry) error {
 	defer os.Remove(tmpName)
 
 	sha := sha256.New()
-	dec, err := gcrypto.NewDecryptReader(io.TeeReader(body, sha), sp.key)
+	dec, err := gcrypto.NewDecryptReader(io.TeeReader(body, sha), key)
 	if err != nil {
 		tmp.Close()
 		return fmt.Errorf("decrypt %s: %w", rel, err)
 	}
-	mac := gcrypto.NewContentMAC(sp.macKey)
+	mac := gcrypto.NewContentMAC(gcrypto.MACKey(key))
 	n, err := io.Copy(io.MultiWriter(tmp, mac), dec)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
@@ -200,7 +208,8 @@ func (e *Engine) download(sp *space, en proto.FileEntry) error {
 	e.record(false, rel, n, time.Since(start), nil)
 	e.stats.FilesDown.Add(1)
 	e.log.Info("downloaded", "path", rel, "bytes", n, "version", en.Version, "dur", time.Since(start).Round(time.Millisecond))
-	return e.st.Put(sp.id, rel, state.Entry{FileID: en.ID, Version: en.Version, Size: l.size, MTimeNs: l.mtimeNs, MAC: en.ContentMAC})
+	return e.st.Put(sp.id, rel, state.Entry{FileID: en.ID, Version: en.Version, Size: l.size, MTimeNs: l.mtimeNs,
+		MAC: en.ContentMAC, KV: kvOf(en.KeyVersion)})
 }
 
 // replaceFile renames src over dst, retrying briefly: on Windows a virus
