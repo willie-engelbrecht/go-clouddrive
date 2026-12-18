@@ -95,6 +95,10 @@ podman-compose up -d --build
   to use another folder, which needs the same ownership. Encrypted file blobs
   are in `vol1/` and the TLS certificate in `tls/`. To read the folder as a
   rootless user, use `podman unshare ls …`.
+- Run only one server per database. Once a day the server deletes blob files
+  its database does not know (older than an hour) and leftover upload files
+  in `tmp/` (older than a day). If most files on a volume are unknown, it
+  assumes the volume belongs to another database and deletes nothing there.
 - On first start the container creates a self-signed certificate for
   `localhost`, the host in `PUBLIC_URL`, and any names or addresses in
   `TLS_HOSTS` (comma-separated). To use your own certificate, put

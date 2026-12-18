@@ -103,6 +103,24 @@ func (s *Store) ForgetBlob(ctx context.Context, id string) error {
 	return err
 }
 
+// BlobIDs returns the ids of all blobs the database keeps on a volume.
+func (s *Store) BlobIDs(ctx context.Context, volumeID int64) (map[string]bool, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM blobs WHERE volume_id=?`, volumeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
 // BlobLocation returns the volume path holding a blob.
 func (s *Store) BlobLocation(ctx context.Context, blobID string) (string, error) {
 	var p string

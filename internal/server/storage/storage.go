@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -246,6 +247,101 @@ func (s *Storage) collect(ctx context.Context, grace time.Duration) {
 		}
 		if len(dead) < 500 {
 			return
+		}
+	}
+}
+
+// RunOrphanSweep removes files the database does not know (see SweepOrphans)
+// 10 minutes after start and then daily, until ctx ends.
+func (s *Storage) RunOrphanSweep(ctx context.Context) {
+	wait := 10 * time.Minute
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		s.SweepOrphans(ctx, time.Hour, 24*time.Hour)
+		wait = 24 * time.Hour
+	}
+}
+
+// SweepOrphans deletes, on every volume, blob files that have no blobs row
+// and were last written more than grace ago (an upload's file exists briefly
+// before its row), and files in tmp older than tmpGrace (uploads cut off by
+// a crash). If most files on a volume look orphaned, the volume probably
+// belongs to another database, so nothing is deleted there.
+func (s *Storage) SweepOrphans(ctx context.Context, grace, tmpGrace time.Duration) {
+	vols, err := s.db.ListVolumes(ctx)
+	if err != nil {
+		slog.Error("orphan sweep", "err", err)
+		return
+	}
+	for _, v := range vols {
+		if _, err := os.Stat(v.Path); err != nil {
+			continue // not mounted here
+		}
+		known, err := s.db.BlobIDs(ctx, v.ID)
+		if err != nil {
+			slog.Error("orphan sweep", "volume", v.Name, "err", err)
+			return
+		}
+		type orphan struct {
+			path string
+			size int64
+		}
+		var orphans []orphan
+		total := 0
+		now := time.Now()
+		filepath.WalkDir(v.Path, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || ctx.Err() != nil {
+				return nil
+			}
+			rel, _ := filepath.Rel(v.Path, p)
+			if d.IsDir() {
+				if rel == "tmp" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			id := d.Name()
+			if len(id) != 32 || rel != blobPath("", id) {
+				return nil // not a blob
+			}
+			total++
+			if known[id] {
+				return nil
+			}
+			if fi, err := d.Info(); err == nil && now.Sub(fi.ModTime()) > grace {
+				orphans = append(orphans, orphan{p, fi.Size()})
+			}
+			return nil
+		})
+		if len(orphans) > 0 && total > 20 && 2*len(orphans) > total {
+			slog.Warn("orphan sweep: most files on this volume are unknown to the database; is it shared with another server? Nothing deleted",
+				"volume", v.Name, "path", v.Path, "files", total, "unknown", len(orphans))
+			continue
+		}
+		var freed int64
+		removed := 0
+		for _, o := range orphans {
+			if err := os.Remove(o.path); err == nil {
+				freed += o.size
+				removed++
+			}
+		}
+		if ents, err := os.ReadDir(filepath.Join(v.Path, "tmp")); err == nil {
+			for _, e := range ents {
+				if fi, err := e.Info(); err == nil && !e.IsDir() && now.Sub(fi.ModTime()) > tmpGrace {
+					if os.Remove(filepath.Join(v.Path, "tmp", e.Name())) == nil {
+						freed += fi.Size()
+						removed++
+					}
+				}
+			}
+		}
+		if removed > 0 {
+			slog.Info("orphan sweep: removed files unknown to the database", "volume", v.Name, "files", removed, "bytes", freed)
 		}
 	}
 }

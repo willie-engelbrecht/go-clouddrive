@@ -66,6 +66,7 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 func (s *Server) RunBackground(ctx context.Context) {
 	go s.Metrics.Run(ctx, s.Store)
 	go s.Storage.RunGC(ctx, 10*time.Minute, 5*time.Minute)
+	go s.Storage.RunOrphanSweep(ctx)
 	go func() {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()

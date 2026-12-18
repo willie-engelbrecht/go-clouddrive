@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -628,5 +629,58 @@ func TestPurgeMetrics(t *testing.T) {
 	}
 	if rows, _ := st.MetricsSince(ctx, now.Add(-30*24*time.Hour)); len(rows) != 1 {
 		t.Errorf("charts see %d rows, want only the recent one", len(rows))
+	}
+}
+
+func TestSweepOrphans(t *testing.T) {
+	srv, hs := newTestServer(t)
+	ctx := context.Background()
+	c := login(t, srv, hs, "hank")
+	c.key = gcrypto.NewKey()
+	e := c.upload("keep.txt", 0, []byte("a real file"), 200)
+	vols, err := srv.Store.ListVolumes(ctx)
+	if err != nil || len(vols) != 1 {
+		t.Fatal(vols, err)
+	}
+	vol := vols[0].Path
+	old := time.Now().Add(-2 * time.Hour)
+	put := func(rel string, mtime time.Time) string {
+		p := filepath.Join(vol, rel)
+		os.MkdirAll(filepath.Dir(p), 0o750)
+		os.WriteFile(p, []byte("x"), 0o640)
+		os.Chtimes(p, mtime, mtime)
+		return p
+	}
+	blob := func(id string) string { return filepath.Join(id[:2], id[2:4], id) }
+	orphanOld := put(blob("aaaa0000000000000000000000000001"), old)
+	orphanNew := put(blob("aaaa0000000000000000000000000002"), time.Now()) // an upload about to be committed
+	tmpOld := put(filepath.Join("tmp", "x-1.part"), time.Now().Add(-48*time.Hour))
+	tmpNew := put(filepath.Join("tmp", "x-2.part"), time.Now())
+	other := put("notes.txt", old) // not a blob: left alone
+
+	srv.Storage.SweepOrphans(ctx, time.Hour, 24*time.Hour)
+	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
+	for p, want := range map[string]bool{orphanOld: false, orphanNew: true, tmpOld: false, tmpNew: true, other: true} {
+		if exists(p) != want {
+			t.Errorf("%s exists = %v, want %v", p, exists(p), want)
+		}
+	}
+	// The real file is still there and downloads.
+	resp := c.do("GET", fmt.Sprintf("/spaces/%d/files/%d/content", c.space, e.ID), nil, nil)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Errorf("download after sweep: %d", resp.StatusCode)
+	}
+
+	// A volume that is mostly unknown to the database is left alone.
+	var many []string
+	for i := range 30 {
+		many = append(many, put(blob(fmt.Sprintf("bbbb%028d", i)), old))
+	}
+	srv.Storage.SweepOrphans(ctx, time.Hour, 24*time.Hour)
+	for _, p := range many {
+		if !exists(p) {
+			t.Fatalf("%s was deleted from a volume that looks like another server's", p)
+		}
 	}
 }
