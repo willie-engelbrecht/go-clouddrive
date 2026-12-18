@@ -43,25 +43,26 @@ body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, s
   background: var(--surface-0); color: var(--text-primary); }
 a { color: var(--brand-600); text-decoration: none; }
 a:hover { text-decoration: underline; }
-.shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
-.side { background: linear-gradient(180deg, var(--brand-700), var(--brand-900)); color: #fff; padding: 18px 12px; }
+.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+.side { background: linear-gradient(180deg, var(--brand-700), var(--brand-900)); color: #fff; padding: 18px 12px;
+  position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; }
 .side .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; margin: 0 8px 22px; }
 .side .logo img { width: 34px; height: 34px; }
 .side nav a { display: block; color: #dce9fc; padding: 8px 12px; border-radius: 8px; margin-bottom: 2px; }
 .side nav a:hover { background: rgba(255,255,255,.10); text-decoration: none; }
 .side nav a.on { background: rgba(255,255,255,.18); color: #fff; font-weight: 600; }
-.side form { margin: 22px 8px 0; }
-.side .who { font-size: 12px; color: #b9d2f6; margin: 0 8px; }
-main { padding: 24px 32px; max-width: 1400px; }
+.side form { margin: auto 8px 0; padding-top: 22px; text-align: center; }
+.side .who { font-size: 16px; color: #b9d2f6; margin: 0 0 8px; }
+main { padding: 24px 32px; }
 h1 { font-size: 22px; margin: 0 0 18px; }
 h2 { font-size: 16px; margin: 0 0 12px; }
-.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; margin-bottom: 18px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; margin-bottom: 18px; overflow-x: auto; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
 .tile .k { color: var(--text-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 .tile .v { font-size: 24px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .tile .s { color: var(--text-secondary); font-size: 12px; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(420px, calc((100% - 18px) / 2)), 1fr)); gap: 18px; }
 .chart { position: relative; height: 240px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -78,7 +79,7 @@ button.ghost { background: transparent; color: var(--brand-600); }
 button.ghost:hover { background: var(--brand-100); }
 button.danger { background: transparent; border-color: var(--critical); color: var(--critical); }
 button.danger:hover { background: var(--critical); color: #fff; }
-.side button { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.3); width: 100%; }
+.side button { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.3); width: 100%; font-weight: 700; }
 form.inline { display: inline; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
 .row label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
@@ -87,8 +88,8 @@ form.inline { display: inline; }
 .flash.err { background: color-mix(in srgb, var(--critical) 12%, var(--surface-1)); border-color: var(--critical); }
 .flash a { font-weight: 600; text-decoration: underline; }
 .cmd { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0 12px; }
-.cmd pre { flex: 1; margin: 0; padding: 10px 12px; background: var(--brand-100); border-radius: 8px;
-  font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+.cmd pre { flex: 1; min-width: 0; margin: 0; padding: 10px 12px; background: var(--brand-100); border-radius: 8px;
+  font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .secret { font-family: ui-monospace, Consolas, monospace; font-size: 15px; padding: 10px 12px; background: var(--brand-100);
   border-radius: 8px; user-select: all; word-break: break-all; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; border: 1px solid var(--border); color: var(--text-secondary); }

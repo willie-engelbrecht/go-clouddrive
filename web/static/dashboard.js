@@ -23,7 +23,8 @@
     return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
-  function lineChart(id, series, fmt) {
+  // whole: axis steps are whole numbers (counts, bytes), so labels never repeat after rounding.
+  function lineChart(id, series, fmt, whole) {
     const ctx = document.getElementById(id);
     return new Chart(ctx, {
       type: "line",
@@ -43,7 +44,7 @@
         scales: {
           x: { grid: { display: false }, ticks: { maxTicksLimit: 8, maxRotation: 0 } },
           y: { beginAtZero: true, grid: { color: css("--grid") }, border: { display: false },
-            ticks: { maxTicksLimit: 5, callback: (v) => fmt(v) } },
+            ticks: { maxTicksLimit: 5, precision: whole ? 0 : undefined, callback: (v) => fmt(v) } },
         },
       },
     });
@@ -81,9 +82,9 @@
   }
 
   const perMin = (v) => (v == null ? "–" : (Number.isInteger(v) ? v : v.toFixed(1)) + " /min");
-  charts.bw = lineChart("c-bw", [{ label: "In (upload)", color: "--series-1" }, { label: "Out (download)", color: "--series-2" }], fmtRate);
+  charts.bw = lineChart("c-bw", [{ label: "In (upload)", color: "--series-1" }, { label: "Out (download)", color: "--series-2" }], fmtRate, true);
   charts.lat = lineChart("c-lat", [{ label: "Latency", color: "--series-1" }], fmtMs);
-  charts.files = lineChart("c-files", [{ label: "Files", color: "--series-1" }], (v) => (v == null ? "–" : Math.round(v).toLocaleString()));
+  charts.files = lineChart("c-files", [{ label: "Files", color: "--series-1" }], (v) => (v == null ? "–" : Math.round(v).toLocaleString()), true);
   charts.xfer = lineChart("c-xfer", [{ label: "Uploads", color: "--series-1" }, { label: "Downloads", color: "--series-2" }], perMin);
 
   document.querySelectorAll("#range button").forEach((b) =>

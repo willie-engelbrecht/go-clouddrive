@@ -3,8 +3,10 @@ package admin
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,12 +53,13 @@ type Page struct {
 }
 
 var funcs = template.FuncMap{
-	"bytes":    HumanBytes,
-	"date":     func(t time.Time) string { return t.Local().Format("2006-01-02") },
-	"datetime": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") },
-	"msdate":   func(ms int64) string { return time.UnixMilli(ms).Local().Format("2006-01-02 15:04") },
-	"ago":      ago,
-	"online":   func(t sql.NullTime) bool { return t.Valid && time.Since(t.Time) < 2*time.Minute },
+	"assetVersion": func() string { return assetVersion },
+	"bytes":        HumanBytes,
+	"date":         func(t time.Time) string { return t.Local().Format("2006-01-02") },
+	"datetime":     func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") },
+	"msdate":       func(ms int64) string { return time.UnixMilli(ms).Local().Format("2006-01-02 15:04") },
+	"ago":          ago,
+	"online":       func(t sql.NullTime) bool { return t.Valid && time.Since(t.Time) < 2*time.Minute },
 	"pct": func(a, b int64) float64 {
 		if b <= 0 {
 			return 0
@@ -72,6 +75,21 @@ var funcs = template.FuncMap{
 		return HumanBytes(b*1000/ms) + "/s"
 	},
 }
+
+// assetVersion is a hash of the static files. Pages add it to CSS and JS URLs
+// so browsers fetch new files after an upgrade despite caching them.
+var assetVersion = func() string {
+	h := sha256.New()
+	fs.WalkDir(web.FS, "static", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := fs.ReadFile(web.FS, p)
+			h.Write([]byte(p))
+			h.Write(b)
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}()
 
 func New(store *db.Store, m *metrics.Metrics, secure bool, inst Install) (*Admin, error) {
 	a := &Admin{Store: store, Metrics: m, SecureTLS: secure, Install: inst, pages: map[string]*template.Template{}}
