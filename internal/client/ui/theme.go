@@ -28,6 +28,13 @@ var (
 	seriesDown = [2]color.NRGBA{{0xf4, 0x72, 0x30, 0xff}, {0xe7, 0x66, 0x24, 0xff}}
 	statusGood = color.NRGBA{0x1b, 0x87, 0x3f, 0xff}
 	statusBad  = color.NRGBA{0xc6, 0x28, 0x28, 0xff}
+	// Success text on a light background: darker than Fyne's default green
+	// (contrast 6.6:1 on white).
+	successLight = color.NRGBA{0x14, 0x6c, 0x31, 0xff}
+	// Performance tiles: dark blue cards with light text, in both variants.
+	tileBg      = color.NRGBA{0x0d, 0x47, 0xa1, 0xff}
+	tileText    = color.NRGBA{0xff, 0xff, 0xff, 0xff}
+	tileCaption = color.NRGBA{0xc9, 0xdc, 0xfa, 0xff}
 )
 
 // blueTheme is Fyne's default theme with the Go-CloudDrive blue accents.
@@ -44,6 +51,10 @@ func (blueTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
 		return color.NRGBA{0x1e, 0x6f, 0xd9, 0x66}
 	case theme.ColorNameSelection:
 		return color.NRGBA{0x1e, 0x6f, 0xd9, 0x40}
+	case theme.ColorNameSuccess:
+		if v != theme.VariantDark {
+			return successLight
+		}
 	}
 	return theme.DefaultTheme().Color(n, v)
 }

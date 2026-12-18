@@ -1,17 +1,22 @@
 package ui
 
 import (
+	"image/color"
 	"image/png"
 	"io"
 	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
 
 	"go-clouddrive/internal/client/core"
 	"go-clouddrive/internal/client/state"
@@ -61,6 +66,43 @@ func TestRenderWindows(t *testing.T) {
 	a.showSettings()
 	a.showLogin()
 
+	// Windows only refresh while visible: reopening one after closing it must
+	// mark it visible again (it stayed frozen before).
+	a.visible["perf"], a.visible["history"] = false, false // what the close button does
+	a.showPerformance()
+	a.showHistory()
+	if !a.visible["perf"] || !a.visible["history"] {
+		t.Error("reopened windows are not marked visible, so they stop updating")
+	}
+
+	// The history search box filters by file name.
+	var search *widget.Entry
+	var labels []string
+	var walk func(o fyne.CanvasObject)
+	walk = func(o fyne.CanvasObject) {
+		switch v := o.(type) {
+		case *widget.Entry:
+			search = v
+		case *widget.Label:
+			labels = append(labels, v.Text)
+		case *fyne.Container:
+			for _, c := range v.Objects {
+				walk(c)
+			}
+		}
+	}
+	walk(a.windows["history"].Content())
+	if search == nil {
+		t.Fatal("history window has no search box")
+	}
+	test.Type(search, "IMG")
+	labels = nil
+	walk(a.windows["history"].Content())
+	if !slices.ContainsFunc(labels, func(s string) bool { return strings.HasPrefix(s, "1 matching") }) {
+		t.Errorf("search for IMG: summary labels %q, want one starting with \"1 matching\"", labels)
+	}
+	search.SetText("")
+
 	out := os.Getenv("GOCD_RENDER_DIR")
 	for name, w := range a.windows {
 		img := w.Canvas().Capture()
@@ -77,4 +119,22 @@ func TestRenderWindows(t *testing.T) {
 		png.Encode(f, img)
 		f.Close()
 	}
+
+	// The history in the light variant, where the "Verified" green must be readable.
+	fa.Settings().SetTheme(lightOnly{})
+	if out != "" {
+		f, err := os.Create(filepath.Join(out, "history-light.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		png.Encode(f, a.windows["history"].Canvas().Capture())
+		f.Close()
+	}
+}
+
+// lightOnly is blueTheme forced to its light variant.
+type lightOnly struct{ blueTheme }
+
+func (t lightOnly) Color(n fyne.ThemeColorName, _ fyne.ThemeVariant) color.Color {
+	return t.blueTheme.Color(n, theme.VariantLight)
 }

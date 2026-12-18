@@ -407,7 +407,7 @@ func (e *Engine) eventsLoop() {
 }
 
 func (e *Engine) pingLoop() {
-	t := time.NewTicker(10 * time.Second)
+	t := time.NewTicker(2 * time.Second) // frequent enough for a live latency chart
 	defer t.Stop()
 	for {
 		ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)

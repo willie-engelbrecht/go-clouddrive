@@ -7,37 +7,37 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
 	"go-clouddrive/internal/client/stats"
 )
 
-// tile is a small headline number with a caption.
+// tile is a compact dark card with a caption, a headline number and a note.
 type tile struct {
-	value *canvas.Text
-	sub   *widget.Label
-	box   fyne.CanvasObject
+	value, sub *canvas.Text
+	box        fyne.CanvasObject
 }
 
 func newTile(caption string) *tile {
-	t := &tile{value: canvas.NewText("–", theme.Color(theme.ColorNameForeground)), sub: widget.NewLabel("")}
-	t.value.TextSize = 22
+	c := canvas.NewText(caption, tileCaption)
+	c.TextSize = 12
+	t := &tile{value: canvas.NewText("–", tileText), sub: canvas.NewText("", tileCaption)}
+	t.value.TextSize = 20
 	t.value.TextStyle = fyne.TextStyle{Bold: true}
-	t.sub.Importance = widget.LowImportance
-	c := widget.NewLabel(caption)
-	c.Importance = widget.LowImportance
-	bg := canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
+	t.sub.TextSize = 11
+	bg := canvas.NewRectangle(tileBg)
 	bg.CornerRadius = 8
-	t.box = container.NewStack(bg, container.NewPadded(container.NewVBox(c, t.value, t.sub)))
+	body := container.New(layout.NewCustomPaddedLayout(8, 8, 12, 12), container.NewVBox(c, t.value, t.sub))
+	t.box = container.NewStack(bg, body)
 	return t
 }
 
 func (t *tile) set(v, sub string) {
 	t.value.Text = v
-	t.value.Color = theme.Color(theme.ColorNameForeground)
 	t.value.Refresh()
-	t.sub.SetText(sub)
+	t.sub.Text = sub
+	t.sub.Refresh()
 }
 
 func formatMs(v float64) string {
@@ -49,9 +49,8 @@ func formatMs(v float64) string {
 
 // showPerformance shows network speed, latency and bandwidth totals.
 func (a *App) showPerformance() {
-	if w, ok := a.windows["perf"]; ok {
-		w.Show()
-		w.RequestFocus()
+	if _, ok := a.windows["perf"]; ok {
+		a.window("perf", "", fyne.Size{}, nil) // show again; marks it visible so it updates
 		return
 	}
 	st := a.c.Stats

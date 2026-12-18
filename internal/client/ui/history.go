@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -32,12 +33,11 @@ func humanRate(bps float64) string { return humanBytes(int64(bps)) + "/s" }
 
 // showHistory lists recent uploads and downloads with speeds and times.
 func (a *App) showHistory() {
-	if w, ok := a.windows["history"]; ok {
-		w.Show()
-		w.RequestFocus()
+	if _, ok := a.windows["history"]; ok {
+		a.window("history", "", fyne.Size{}, nil) // show again; marks it visible so it updates
 		return
 	}
-	var records []state.Record
+	var all, records []state.Record // records: the rows shown, filtered by the search box
 	headers := []string{"Time", "", "File", "Size", "Speed", "Duration", "Result"}
 	widths := []float32{150, 30, 380, 90, 100, 80, 220}
 
@@ -98,11 +98,30 @@ func (a *App) showHistory() {
 	}
 
 	summary := widget.NewLabel("")
+	totals := "" // summary of all records; the filter adds the match count
+	search := widget.NewEntry()
+	search.SetPlaceHolder("Search files…")
+	filter := func() {
+		q := strings.ToLower(strings.TrimSpace(search.Text))
+		records = all
+		summary.SetText(totals)
+		if q != "" {
+			records = nil
+			for _, r := range all {
+				if strings.Contains(strings.ToLower(r.Path), q) {
+					records = append(records, r)
+				}
+			}
+			summary.SetText(fmt.Sprintf("%d matching · %s", len(records), totals))
+		}
+		table.Refresh()
+	}
+	search.OnChanged = func(string) { filter() }
 	load := func() {
-		records = a.c.State.History(2000)
+		all = a.c.State.History(2000)
 		var up, down int64
 		var nUp, nDown int
-		for _, r := range records {
+		for _, r := range all {
 			if !r.OK {
 				continue
 			}
@@ -114,9 +133,9 @@ func (a *App) showHistory() {
 				nDown++
 			}
 		}
-		summary.SetText(fmt.Sprintf("%d uploads (%s) · %d downloads (%s) · newest first",
-			nUp, humanBytes(up), nDown, humanBytes(down)))
-		table.Refresh()
+		totals = fmt.Sprintf("%d uploads (%s) · %d downloads (%s) · newest first",
+			nUp, humanBytes(up), nDown, humanBytes(down))
+		filter()
 	}
 
 	a.window("history", "Transfer history – Go-CloudDrive", fyne.NewSize(1100, 560), func(w fyne.Window) {
@@ -128,7 +147,10 @@ func (a *App) showHistory() {
 			})
 		})
 		w.SetContent(container.NewBorder(
-			container.NewPadded(container.NewHBox(summary, layoutSpacer(), refresh, clear)), nil, nil, nil, table))
+			container.NewPadded(container.NewVBox(
+				container.NewBorder(nil, nil, nil, container.NewHBox(refresh, clear), search),
+				summary)),
+			nil, nil, nil, table))
 	})
 	load()
 	// Refresh while the window is visible.

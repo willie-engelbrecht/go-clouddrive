@@ -65,12 +65,12 @@ type Stats struct {
 	FilesDown   atomic.Int64
 	UpRate      *Ring // bytes/s, one sample per second, 1 hour
 	DownRate    *Ring
-	Latency     *Ring // ms, one sample per ping, ~2 hours at 10 s
+	Latency     *Ring // ms, one sample per ping (every 2 s): 1 hour
 	started     time.Time
 }
 
 func New() *Stats {
-	return &Stats{UpRate: NewRing(3600), DownRate: NewRing(3600), Latency: NewRing(720), started: time.Now()}
+	return &Stats{UpRate: NewRing(3600), DownRate: NewRing(3600), Latency: NewRing(1800), started: time.Now()}
 }
 
 func (s *Stats) AddUp(n int64) {
