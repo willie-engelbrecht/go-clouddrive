@@ -11,13 +11,11 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 
+	"go-clouddrive/internal/client/cloudfiles"
 	"go-clouddrive/internal/client/platform"
 )
 
-const autoLetter = "Automatic"
-
-// showSettings edits the sync folder, drive letter, parallel transfers and
-// start at login.
+// showSettings edits the sync folder, parallel transfers and start at login.
 func (a *App) showSettings() {
 	if w, ok := a.windows["settings"]; ok {
 		a.visible["settings"] = true
@@ -42,26 +40,6 @@ func (a *App) buildSettings(w fyne.Window) {
 		}, w).Show()
 	})
 
-	letterSel := widget.NewSelect(nil, nil)
-	refreshLetters := func() {
-		opts := []string{autoLetter}
-		if cur := a.currentDrive(); len(cur) == 2 {
-			opts = append(opts, cur) // in use by us, so not "free"
-		}
-		for _, l := range platform.FreeDriveLetters() {
-			if l != a.currentDrive() {
-				opts = append(opts, l)
-			}
-		}
-		letterSel.Options = opts
-		if cfg.PreferredLetter == "" {
-			letterSel.SetSelected(autoLetter)
-		} else {
-			letterSel.SetSelected(strings.ToUpper(cfg.PreferredLetter))
-		}
-	}
-	refreshLetters()
-
 	counts := []string{"1", "2", "3", "4", "6", "8", "12", "16"}
 	upSel := widget.NewSelect(counts, nil)
 	upSel.SetSelected(strconv.Itoa(cfg.UploadWorkers))
@@ -73,20 +51,17 @@ func (a *App) buildSettings(w fyne.Window) {
 	msg := widget.NewLabel("")
 	msg.Wrapping = fyne.TextWrapWord
 
-	items := []*widget.FormItem{
-		widget.NewFormItem("Sync folder", container.NewBorder(nil, nil, nil, browse, folder)),
+	folderItem := widget.NewFormItem("Sync folder", container.NewBorder(nil, nil, nil, browse, folder))
+	folderItem.HintText = "This folder is your Go-CloudDrive mount point."
+	if cloudfiles.Supported {
+		folderItem.HintText = "Shown as Go-CloudDrive in Explorer, with sync status icons."
 	}
-	if platform.SupportsDriveLetters {
-		items = append(items, widget.NewFormItem("Drive letter", letterSel))
-	} else {
-		items[0].HintText = "This folder is your Go-CloudDrive mount point."
-	}
-	items = append(items,
+	form := widget.NewForm(
+		folderItem,
 		widget.NewFormItem("Parallel uploads", upSel),
 		widget.NewFormItem("Parallel downloads", downSel),
 		widget.NewFormItem("", autostart),
 	)
-	form := widget.NewForm(items...)
 
 	save := widget.NewButton("Save", func() {
 		newDir, err := filepath.Abs(strings.TrimSpace(folder.Text))
@@ -96,13 +71,8 @@ func (a *App) buildSettings(w fyne.Window) {
 		}
 		up, _ := strconv.Atoi(upSel.Selected)
 		down, _ := strconv.Atoi(downSel.Selected)
-		letter := ""
-		if letterSel.Selected != autoLetter {
-			letter = letterSel.Selected
-		}
 		restart := newDir != cfg.SyncDir || up != cfg.UploadWorkers || down != cfg.DownloadWorkers
-		remap := restart || !strings.EqualFold(letter, cfg.PreferredLetter)
-		cfg.SyncDir, cfg.UploadWorkers, cfg.DownloadWorkers, cfg.PreferredLetter = newDir, up, down, letter
+		cfg.SyncDir, cfg.UploadWorkers, cfg.DownloadWorkers = newDir, up, down
 		cfg.AutoStart = autostart.Checked
 		if err := cfg.Save(); err != nil {
 			msg.SetText("Could not save: " + err.Error())
@@ -112,21 +82,12 @@ func (a *App) buildSettings(w fyne.Window) {
 			msg.SetText("Could not change start at login: " + err.Error())
 		}
 		go func() {
-			started := a.c.Status().Started
-			if restart && started {
+			if restart && a.c.Status().Started {
 				a.c.Stop()
-			}
-			if remap {
-				a.unmapDrive()
-			}
-			if started {
 				a.startSync()
-			} else if remap && a.c.LoggedIn() {
-				a.mapDrive()
 			}
 			fyne.Do(func() {
-				refreshLetters()
-				msg.SetText(fmt.Sprintf("Saved. Your files are at %s.", a.driveLabel()))
+				msg.SetText(fmt.Sprintf("Saved. Your files are at %s.", shortenPath(cfg.SyncDir)))
 				a.updateStatus(a.c.Status())
 			})
 		}()

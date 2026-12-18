@@ -16,6 +16,7 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 
+	"go-clouddrive/internal/client/cloudfiles"
 	"go-clouddrive/internal/client/core"
 	"go-clouddrive/internal/client/platform"
 	"go-clouddrive/internal/client/syncengine"
@@ -39,7 +40,7 @@ type App struct {
 	itAccount *fyne.MenuItem
 
 	mu       sync.Mutex
-	drive    string // "Z:" on Windows, the folder elsewhere
+	folder   string // the sync folder while syncing
 	windows  map[string]fyne.Window
 	visible  map[string]bool
 	lastIcon string
@@ -98,7 +99,6 @@ func Run(cfgDir string, log *slog.Logger, show string) error {
 	fa.Run()
 
 	c.Stop()
-	a.unmapDrive()
 	c.Close()
 	return nil
 }
@@ -115,7 +115,7 @@ func showFatal(fa fyne.App, title, msg string) {
 func (a *App) buildMenu() {
 	a.itStatus = fyne.NewMenuItem("Starting…", nil)
 	a.itStatus.Disabled = true
-	a.itOpen = fyne.NewMenuItem("Open Go-CloudDrive", a.openDrive)
+	a.itOpen = fyne.NewMenuItem("Open Go-CloudDrive folder", a.openFolder)
 	a.itStart = fyne.NewMenuItem("Start syncing", func() { go a.startSync() })
 	a.itStop = fyne.NewMenuItem("Stop syncing", func() { go a.c.Stop() })
 	a.itPause = fyne.NewMenuItem("Pause syncing", func() {
@@ -171,9 +171,9 @@ func (a *App) updateStatus(s core.Status) {
 			icon, label = "error", "Problem: "+shorten(s.LastError, 60)
 		}
 	}
-	drive := a.currentDrive()
-	if drive != "" && s.Started {
-		label += "  ·  " + a.driveLabel()
+	folder := a.currentFolder()
+	if folder != "" && s.Started {
+		label += "  ·  " + shortenPath(folder)
 	}
 	a.itStatus.Label = label
 	a.itStart.Disabled = !s.LoggedIn || s.Started
@@ -190,11 +190,6 @@ func (a *App) updateStatus(s core.Status) {
 	} else {
 		a.itAccount.Label = "Sign in…"
 	}
-	if drive != "" {
-		a.itOpen.Label = "Open Go-CloudDrive (" + a.driveLabel() + ")"
-	} else {
-		a.itOpen.Label = "Open Go-CloudDrive"
-	}
 	a.menu.Refresh()
 	if icon != a.lastIcon {
 		a.desk.SetSystemTrayIcon(a.trayIcons[icon])
@@ -203,18 +198,10 @@ func (a *App) updateStatus(s core.Status) {
 	}
 }
 
-func (a *App) currentDrive() string {
+func (a *App) currentFolder() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.drive
-}
-
-func (a *App) driveLabel() string {
-	d := a.currentDrive()
-	if platform.SupportsDriveLetters && len(d) == 2 {
-		return d
-	}
-	return shortenPath(d)
+	return a.folder
 }
 
 func plural(n int) string {
@@ -238,74 +225,58 @@ func shortenPath(p string) string {
 	return p
 }
 
-// startSync starts the engine and exposes the folder as a drive.
+// syncRootAccount names this client's sync root registration in Explorer.
+const syncRootAccount = "default"
+
+// startSync starts the engine. On Windows the sync folder is registered
+// with Explorer first, which shows it in the navigation pane with sync
+// status icons.
 func (a *App) startSync() {
+	cfg := a.c.Cfg
+	if cfg.DriveLetter != "" {
+		platform.RemoveLegacyDrive(cfg.DriveLetter, cfg.SyncDir)
+		cfg.DriveLetter = ""
+		cfg.Save()
+	}
 	if err := a.c.Start(); err != nil {
 		a.log.Error("start", "err", err)
 		fyne.Do(func() { a.notify("Could not start syncing", err.Error()) })
 		return
 	}
-	a.mapDrive()
+	// The engine created the folder if needed; registering needs it to
+	// exist. The engine connects to the registration as it starts, so it is
+	// restarted after a new registration (first run, or a new folder).
+	if cloudfiles.Supported && !cloudfiles.Registered(syncRootAccount, cfg.SyncDir) {
+		if err := cloudfiles.Register(syncRootAccount, "Go-CloudDrive", cfg.SyncDir, a.writeIcon()); err != nil {
+			a.log.Warn("explorer integration", "err", err)
+		} else {
+			a.c.Stop()
+			if err := a.c.Start(); err != nil {
+				a.log.Error("start", "err", err)
+			}
+		}
+	}
+	a.mu.Lock()
+	a.folder = cfg.SyncDir
+	a.mu.Unlock()
 	fyne.Do(func() { a.updateStatus(a.c.Status()) })
 }
 
-func (a *App) mapDrive() {
-	cfg := a.c.Cfg
-	iconPath := a.writeDriveIcon()
-	letter, err := platform.MapDrive(cfg.SyncDir, cfg.PreferredLetter, cfg.DriveLetter, iconPath)
-	if err != nil {
-		a.log.Warn("map drive", "err", err)
-		fyne.Do(func() {
-			a.notify("Drive letter not available", err.Error()+"\nThe folder is still synced: "+cfg.SyncDir)
-		})
-		letter = ""
-	}
-	a.mu.Lock()
-	a.drive = letter
-	if letter == "" {
-		a.drive = cfg.SyncDir
-	}
-	a.mu.Unlock()
-	if platform.SupportsDriveLetters && letter != "" && letter != cfg.DriveLetter {
-		cfg.DriveLetter = letter
-		cfg.Save()
-	}
-}
-
-func (a *App) unmapDrive() {
-	a.mu.Lock()
-	d := a.drive
-	a.drive = ""
-	a.mu.Unlock()
-	if platform.SupportsDriveLetters {
-		platform.UnmapDrive(d)
-	}
-}
-
-// writeDriveIcon stores the app icon as .ico for Explorer's drive icon.
-func (a *App) writeDriveIcon() string {
+// writeIcon stores the app icon as .ico for Explorer's navigation pane.
+func (a *App) writeIcon() string {
 	b, err := iconFS.ReadFile("icons/app.ico")
 	if err != nil {
 		return ""
 	}
-	p := filepath.Join(a.cfgDir, "drive.ico")
+	p := filepath.Join(a.cfgDir, "app.ico")
 	if err := os.WriteFile(p, b, 0o644); err != nil {
 		return ""
 	}
 	return p
 }
 
-func (a *App) openDrive() {
-	a.mu.Lock()
-	d := a.drive
-	a.mu.Unlock()
-	if d == "" {
-		d = a.c.Cfg.SyncDir
-	}
-	if platform.SupportsDriveLetters && len(d) == 2 {
-		d += `\`
-	}
-	if err := platform.OpenFolder(d); err != nil {
+func (a *App) openFolder() {
+	if err := platform.OpenFolder(a.c.Cfg.SyncDir); err != nil {
 		a.notify("Cannot open folder", err.Error())
 	}
 }
@@ -318,7 +289,12 @@ func (a *App) accountAction() {
 	a.confirm("Sign out", "Sign out of Go-CloudDrive on this computer?\nYour local files are kept, but stop syncing.", func() {
 		go func() {
 			a.c.Logout(context.Background())
-			a.unmapDrive()
+			a.mu.Lock()
+			a.folder = ""
+			a.mu.Unlock()
+			if err := cloudfiles.Unregister(syncRootAccount); err != nil {
+				a.log.Warn("explorer integration", "err", err)
+			}
 			fyne.Do(func() {
 				a.updateStatus(a.c.Status())
 				a.showLogin()

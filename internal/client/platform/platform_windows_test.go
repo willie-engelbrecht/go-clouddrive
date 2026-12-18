@@ -1,45 +1,38 @@
 package platform
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
+	"os/exec"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
-func TestMapDriveAutomaticLetter(t *testing.T) {
-	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "hello.txt"), []byte("hi"), 0o644)
-
-	free := FreeDriveLetters()
-	if len(free) == 0 {
+func TestRemoveLegacyDrive(t *testing.T) {
+	used, _ := windows.GetLogicalDrives()
+	letter := ""
+	for c := 'Y'; c >= 'D'; c-- {
+		if used&(1<<uint(c-'A')) == 0 {
+			letter = string(c) + ":"
+			break
+		}
+	}
+	if letter == "" {
 		t.Skip("no free drive letter")
 	}
-	letter, err := MapDrive(root, "", "", "")
-	if err != nil {
-		t.Fatal(err)
+	root, other := t.TempDir(), t.TempDir()
+	if out, err := exec.Command("subst", letter, other).CombinedOutput(); err != nil {
+		t.Fatalf("subst: %v %s", err, out)
 	}
-	defer UnmapDrive(letter)
-	if !strings.EqualFold(letter, free[0]) {
-		t.Errorf("got %s, want first free letter %s", letter, free[0])
+	defer exec.Command("subst", letter, "/D").Run()
+
+	// A letter that points to another folder is left alone.
+	RemoveLegacyDrive(letter, root)
+	if _, ok := substMappings()[letter]; !ok {
+		t.Fatal("removed a drive that is not ours")
 	}
-	b, err := os.ReadFile(letter + `\hello.txt`)
-	if err != nil || string(b) != "hi" {
-		t.Fatalf("file not visible through %s: %v", letter, err)
-	}
-	// Writing through the drive lands in the sync folder.
-	os.WriteFile(letter+`\via-drive.txt`, []byte("x"), 0o644)
-	if _, err := os.Stat(filepath.Join(root, "via-drive.txt")); err != nil {
-		t.Fatal("write through drive letter not in folder")
-	}
-	// Mapping again reuses the existing letter.
-	again, err := MapDrive(root, "", "", "")
-	if err != nil || again != letter {
-		t.Fatalf("remap: got %s %v, want %s", again, err, letter)
-	}
-	// A preferred letter that is taken is refused.
-	if _, err := MapDrive(t.TempDir(), "C:", "", ""); err == nil {
-		t.Fatal("mapping onto C: should fail")
+	RemoveLegacyDrive(letter, other)
+	if _, ok := substMappings()[letter]; ok {
+		t.Fatal("legacy drive still mapped")
 	}
 }
 

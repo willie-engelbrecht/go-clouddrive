@@ -96,7 +96,7 @@ func (s *space) stat(rel string) (localInfo, bool, error) {
 	if err != nil {
 		return localInfo{}, false, err
 	}
-	if !fi.IsDir() && !fi.Mode().IsRegular() {
+	if !fi.IsDir() && !isFile(fi.Mode()) {
 		return localInfo{}, false, nil
 	}
 	return infoOf(fi), true, nil
@@ -114,7 +114,7 @@ func (s *space) scan(rel string) (map[string]localInfo, error) {
 		return nil, err
 	}
 	if !fi.IsDir() {
-		if fi.Mode().IsRegular() && rel != "" {
+		if isFile(fi.Mode()) && rel != "" {
 			out[rel] = infoOf(fi)
 		}
 		return out, nil
@@ -136,7 +136,7 @@ func (s *space) scan(rel string) (map[string]localInfo, error) {
 			}
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink != 0 || (!d.IsDir() && !d.Type().IsRegular()) {
+		if d.Type()&fs.ModeSymlink != 0 || (!d.IsDir() && !isFile(d.Type())) {
 			return nil
 		}
 		info, err := d.Info()

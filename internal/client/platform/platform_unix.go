@@ -10,17 +10,8 @@ import (
 	"runtime"
 )
 
-// SupportsDriveLetters reports whether MapDrive assigns drive letters.
-const SupportsDriveLetters = false
-
-// FreeDriveLetters is empty: Linux and macOS use the sync folder path as
-// the mount point.
-func FreeDriveLetters() []string { return nil }
-
-// MapDrive is a no-op: the sync folder itself is the mount point.
-func MapDrive(root, preferred, last, iconPath string) (string, error) { return root, nil }
-
-func UnmapDrive(string) {}
+// RemoveLegacyDrive is a no-op: only the Windows client mapped drives.
+func RemoveLegacyDrive(letter, root string) {}
 
 const (
 	desktopName = "go-clouddrive.desktop"

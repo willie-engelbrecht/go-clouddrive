@@ -16,8 +16,7 @@ type Config struct {
 	PinnedCertSHA256 string `json:"pinned_cert_sha256,omitempty"` // hex SHA-256 of a trusted self-signed cert
 
 	SyncDir         string `json:"sync_dir"`
-	DriveLetter     string `json:"drive_letter,omitempty"`     // Windows: letter last mapped, e.g. "Z:"
-	PreferredLetter string `json:"preferred_letter,omitempty"` // Windows: user's choice; empty = automatic
+	DriveLetter     string `json:"drive_letter,omitempty"` // Windows: letter older versions mapped; removed at start
 	UploadWorkers   int    `json:"upload_workers"`
 	DownloadWorkers int    `json:"download_workers"`
 	AutoStart       bool   `json:"auto_start"`

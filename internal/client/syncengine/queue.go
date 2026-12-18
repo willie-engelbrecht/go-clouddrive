@@ -72,10 +72,11 @@ type queue struct {
 	closed   bool
 	order    uint64
 	changed  func()
+	added    func(*op) // called for each newly queued op
 }
 
-func newQueue(changed func()) *queue {
-	q := &queue{pending: map[string]*op{}, active: map[*op]bool{}, changed: changed}
+func newQueue(changed func(), added func(*op)) *queue {
+	q := &queue{pending: map[string]*op{}, active: map[*op]bool{}, changed: changed, added: added}
 	q.cond = sync.NewCond(&q.mu)
 	return q
 }
@@ -106,6 +107,9 @@ func (q *queue) add(o *op) {
 	}
 	q.cond.Broadcast()
 	q.mu.Unlock()
+	if q.added != nil {
+		q.added(o)
+	}
 	q.changed()
 }
 

@@ -2,10 +2,20 @@ package syncengine
 
 import (
 	"errors"
+	"io/fs"
 	"syscall"
 
 	"golang.org/x/sys/windows"
 )
+
+// isFile reports whether a non-directory is a file to sync. Synced files
+// become Cloud Files placeholders (see package cloudfiles), which carry a
+// reparse point that Go reports as ModeIrregular; they are ordinary files.
+// Symlinks, devices and the like are not synced.
+func isFile(m fs.FileMode) bool {
+	t := m.Type()
+	return t == 0 || t == fs.ModeIrregular
+}
 
 // isSharingViolation reports that another process holds the file open
 // exclusively (for example Explorer while it is still copying it).

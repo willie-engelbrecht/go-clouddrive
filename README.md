@@ -10,7 +10,8 @@ File contents are encrypted on the client; the server only stores ciphertext.
   `/admin/`, MySQL for users, devices, tokens and file metadata, and one or more
   storage volumes (directories) for encrypted blobs.
 - **Client** (`cmd/client`): tray app (Fyne). It syncs `~/GoCloudDrive` (or a
-  folder you choose) and, on Windows, maps that folder to a free drive letter.
+  folder you choose). On Windows that folder appears as Go-CloudDrive in
+  Explorer, with a green tick or blue sync arrows on every file and folder.
   Changes are picked up by a file watcher and uploaded in parallel; other clients
   are told over a WebSocket and download straight away.
 - **Encryption**: on the first sign-in the user picks a passphrase. A random
@@ -198,18 +199,25 @@ tools installed (not tested yet).
    `openssl x509 -in ~/gocd-data/tls/server.crt -noout -fingerprint -sha256`
    on the server before trusting it.
 3. Choose a passphrase. On every other computer, enter the same passphrase.
-4. Put files in the sync folder (or the drive letter shown in the tray menu).
+4. Put files in the sync folder (on Windows: Go-CloudDrive in Explorer's
+   navigation pane).
 
 The tray icon shows the state: synced, syncing, paused, offline or error.
 The menu has Start, Stop, Pause/Resume, Sync now, **Transfer history**
 (each upload and download with size, speed and time), **Performance** (speed,
-latency and total charts), **Settings** (folder, drive letter, parallel
+latency and total charts), **Settings** (folder, parallel
 transfers, start at sign-in) and Sign in/Sign out. Signing out keeps your local
 files.
 
-On Windows the sync folder is mapped with `subst` to the first free letter,
-counting down from Z:. The client reuses the same letter while it stays free,
-and you can choose a fixed letter in Settings. "Start at sign-in" uses the
+On Windows the sync folder is registered with the Cloud Files API (the
+mechanism OneDrive and Dropbox use; no admin rights needed). Explorer then
+lists it as Go-CloudDrive in the navigation pane and shows each item's state:
+a green tick when it is on the server, blue arrows while it waits to upload.
+The icons show while the client runs, and only through the folder itself:
+older versions mapped the folder to a drive letter with `subst`, which Explorer
+cannot show the state on, so that letter is removed. Files always stay fully
+on this computer (there are no online-only files). Signing out removes the
+registration and keeps the files. "Start at sign-in" uses the
 `HKCU\…\Run` key on Windows, `~/.config/autostart` on Linux and a LaunchAgent
 on macOS.
 

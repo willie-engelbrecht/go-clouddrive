@@ -60,7 +60,7 @@ func TestRenderWindows(t *testing.T) {
 	}
 
 	a := &App{fyne: fa, c: c, log: slog.Default(), cfgDir: t.TempDir(), windows: map[string]fyne.Window{}, visible: map[string]bool{},
-		drive: "Z:"}
+		folder: c.Cfg.SyncDir}
 	a.showPerformance()
 	a.showHistory()
 	a.showSettings()

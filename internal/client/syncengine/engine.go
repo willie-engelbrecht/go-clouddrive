@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"go-clouddrive/internal/client/apiclient"
+	"go-clouddrive/internal/client/cloudfiles"
 	"go-clouddrive/internal/client/state"
 	"go-clouddrive/internal/client/stats"
 	"go-clouddrive/internal/shared/gcrypto"
@@ -82,6 +83,7 @@ type Engine struct {
 	q      *queue
 	locks  *keyLocks
 	opts   Options
+	cf     *cloudfiles.Provider // Explorer status icons; nil when unavailable
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -115,7 +117,7 @@ func New(o Options) (*Engine, error) {
 	e := &Engine{api: o.API, st: o.State, stats: o.Stats, device: o.DeviceName, log: o.Logger, locks: newKeyLocks(),
 		opts: o, paused: o.Paused, dirty: map[*space]map[string]bool{},
 		dirtyKick: make(chan struct{}, 1), statusKick: make(chan struct{}, 1)}
-	e.q = newQueue(e.kickStatus)
+	e.q = newQueue(e.kickStatus, e.queued)
 	e.q.paused = o.Paused
 
 	// The index belongs to one sync folder; if the folder changed, start over.
@@ -174,6 +176,14 @@ func (e *Engine) Root() string { return e.spaces[0].root }
 // Start runs the engine until Stop is called.
 func (e *Engine) Start() {
 	e.ctx, e.cancel = context.WithCancel(context.Background())
+	if cloudfiles.Supported {
+		// Works once the UI registered the folder as a sync root.
+		if cf, err := cloudfiles.Connect(e.Root()); err != nil {
+			e.log.Info("no sync status in Explorer", "err", err)
+		} else {
+			e.cf = cf
+		}
+	}
 	for i := 0; i < e.opts.UploadWorkers; i++ {
 		e.goLoop(func() { e.worker(opPush) })
 	}
@@ -221,6 +231,10 @@ func (e *Engine) Stop() {
 	e.q.close()
 	e.wg.Wait()
 	e.cancel = nil
+	if e.cf != nil {
+		e.cf.Close()
+		e.cf = nil
+	}
 }
 
 func (e *Engine) SetPaused(p bool) {
@@ -270,6 +284,9 @@ func (e *Engine) run(o *op) {
 		err = e.push(o)
 	} else {
 		err = e.pull(o)
+	}
+	if err == nil {
+		e.settled(o.sp, o.path)
 	}
 	unlock()
 
@@ -593,6 +610,7 @@ func (e *Engine) Status() Status {
 
 func (e *Engine) statusLoop() {
 	var last Status
+	busy := true // so the first idle moment marks the whole tree
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -607,6 +625,11 @@ func (e *Engine) statusLoop() {
 			e.opts.OnStatus(s)
 		}
 		last = s
+		wasBusy := busy
+		busy = s.Queued+s.Running > 0
+		if wasBusy && !busy {
+			e.markAll()
+		}
 		time.Sleep(250 * time.Millisecond) // throttle
 	}
 }
