@@ -1,0 +1,36 @@
+{{define "content"}}
+{{with .Data.NewToken}}
+<div class="card" style="border-color:var(--brand-600)">
+  <h2>New token for {{$.Data.NewTokenUser}}</h2>
+  <p>Copy it now: it is shown only once. On the client, sign in with the username <strong>{{$.Data.NewTokenUser}}</strong> and this token.</p>
+  <div class="secret">{{.}}</div>
+</div>
+{{end}}
+<div class="card">
+  <h2>Generate token</h2>
+  <form method="post" action="/admin/tokens" class="row">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>User<select name="user_id">{{range .Data.Users}}<option value="{{.ID}}" {{if eq .ID $.Data.SelectedUser}}selected{{end}}>{{.Username}}</option>{{end}}</select></label>
+    <label>Name<input name="name" placeholder="e.g. Laptop" required maxlength="100"></label>
+    <button type="submit">Generate token</button>
+  </form>
+</div>
+<div class="card">
+  <table>
+    <thead><tr><th>User</th><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {{range .Data.Tokens}}
+    <tr>
+      <td>{{.Username}}</td><td>{{.Name}}</td><td class="mono">{{.Prefix}}…</td>
+      <td>{{datetime .CreatedAt}}</td>
+      <td>{{if .LastUsed.Valid}}{{datetime .LastUsed.Time}}{{else}}<span class="muted">never</span>{{end}}</td>
+      <td>{{if .Revoked}}<span class="badge bad">revoked</span>{{else}}<span class="badge good">valid</span>{{end}}</td>
+      <td>{{if not .Revoked}}<form method="post" action="/admin/tokens/{{.ID}}/revoke" class="inline">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Revoke</button></form>{{end}}</td>
+    </tr>
+    {{else}}<tr><td colspan="7" class="muted">No tokens yet.</td></tr>{{end}}
+    </tbody>
+  </table>
+  <p class="muted">Revoking a token stops new logins with it. Devices that already signed in keep working until you revoke them on the Devices page.</p>
+</div>
+{{end}}

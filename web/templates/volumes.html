@@ -1,0 +1,44 @@
+{{define "content"}}
+<div class="card">
+  <h2>Add volume</h2>
+  <form method="post" action="/admin/volumes" class="row">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>Name<input name="name" required maxlength="64" placeholder="vol2"></label>
+    <label>Path on server<input name="path" required placeholder="/data/vol2" style="width:260px"></label>
+    <label>Capacity (GB, 0 = whole disk)<input name="capacity_gb" type="number" min="0" step="1" value="0" style="width:120px"></label>
+    <button type="submit">Add volume</button>
+  </form>
+  <p class="muted">In the container, a volume path must be on a mounted host directory (for example <span class="mono">-v /srv/disk2:/data/vol2:Z</span>). New uploads go to the active volume with the most free space.</p>
+</div>
+<div class="card">
+  <table>
+    <thead><tr><th>Name</th><th>Path</th><th class="num">Blobs</th><th>Used</th><th class="num">Free</th><th>Status</th><th>Settings</th><th></th></tr></thead>
+    <tbody>
+    {{range .Data}}
+    <tr>
+      <td><strong>{{.Name}}</strong></td><td class="mono">{{.Path}}</td><td class="num">{{.BlobCount}}</td>
+      <td>{{bytes .UsedBytes}}{{if gt .CapacityBytes 0}} of {{bytes .CapacityBytes}}<div class="bar"><span style="width:{{pct .UsedBytes .CapacityBytes}}%"></span></div>{{end}}</td>
+      <td class="num">{{if ge .Free 0}}{{bytes .Free}}{{else}}?{{end}}</td>
+      <td>{{if eq .Status "active"}}<span class="badge good">active</span>{{else if eq .Status "readonly"}}<span class="badge warn">read-only</span>{{else}}<span class="badge bad">disabled</span>{{end}}
+          {{with .Problem}}<div class="badge bad" title="{{.}}">unreachable</div>{{end}}</td>
+      <td>
+        <form method="post" action="/admin/volumes/{{.ID}}" class="row">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <select name="status">
+            <option value="active" {{if eq .Status "active"}}selected{{end}}>Active</option>
+            <option value="readonly" {{if eq .Status "readonly"}}selected{{end}}>Read-only (no new data)</option>
+            <option value="disabled" {{if eq .Status "disabled"}}selected{{end}}>Disabled</option>
+          </select>
+          <input name="capacity_gb" type="number" min="0" step="1" value="{{gb .CapacityBytes}}" style="width:80px" title="Capacity in GB">
+          <button class="ghost" type="submit">Save</button>
+        </form>
+      </td>
+      <td>{{if eq .BlobCount 0}}<form method="post" action="/admin/volumes/{{.ID}}/delete" class="inline" onsubmit="return confirm('Remove volume {{.Name}}? Files on disk are not touched.')">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Remove</button></form>{{end}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="muted">"Read-only" keeps serving existing files but stores nothing new there. Only empty volumes can be removed.</p>
+</div>
+{{end}}

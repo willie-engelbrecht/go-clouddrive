@@ -1,0 +1,20 @@
+{{define "content"}}
+<div class="card">
+  <table>
+    <thead><tr><th>User</th><th>Device</th><th>OS</th><th>Signed in</th><th>Last seen</th><th>IP</th><th class="num">Latency</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {{range .Data}}
+    <tr>
+      <td>{{.Username}}</td><td>{{.Name}}</td><td>{{.OS}}</td><td>{{datetime .CreatedAt}}</td>
+      <td>{{if .LastSeen.Valid}}{{ago .LastSeen.Time}}{{else}}–{{end}}</td>
+      <td class="mono">{{if .LastIP.Valid}}{{.LastIP.String}}{{end}}</td>
+      <td class="num">{{if .LatencyMS.Valid}}{{printf "%.1f" .LatencyMS.Float64}} ms{{else}}–{{end}}</td>
+      <td>{{if .Revoked}}<span class="badge bad">revoked</span>{{else if online .LastSeen}}<span class="badge good">online</span>{{else}}<span class="badge">offline</span>{{end}}</td>
+      <td>{{if not .Revoked}}<form method="post" action="/admin/devices/{{.ID}}/revoke" class="inline" onsubmit="return confirm('Sign out {{.Name}}?')">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Revoke</button></form>{{end}}</td>
+    </tr>
+    {{else}}<tr><td colspan="9" class="muted">No devices have signed in yet.</td></tr>{{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}

@@ -1,0 +1,349 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+type User struct {
+	ID           int64
+	Username     string
+	Role         string
+	Disabled     bool
+	ReadOnly     bool
+	QuotaBytes   int64
+	HasKeys      bool
+	CreatedAt    time.Time
+	UsedBytes    int64 // filled by ListUsers
+	FileCount    int64 // filled by ListUsers
+	DeviceCount  int64 // filled by ListUsers
+	passwordHash sql.NullString
+}
+
+const userCols = `id, username, role, disabled, read_only, quota_bytes, wrapped_master_key IS NOT NULL, created_at, password_hash`
+
+func scanUser(row interface{ Scan(...any) error }) (*User, error) {
+	u := &User{}
+	err := row.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+// CreateUser creates a user together with their personal space.
+func (s *Store) CreateUser(ctx context.Context, username, role string, quota int64) (*User, error) {
+	var id int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO users(username, role, quota_bytes) VALUES (?,?,?)`, username, role, quota)
+		if isDuplicate(err) {
+			return ErrExists
+		}
+		if err != nil {
+			return err
+		}
+		id, _ = res.LastInsertId()
+		res, err = tx.ExecContext(ctx, `INSERT INTO spaces(owner_user_id, name, kind) VALUES (?, 'My Drive', 'personal')`, id)
+		if err != nil {
+			return err
+		}
+		sid, _ := res.LastInsertId()
+		_, err = tx.ExecContext(ctx, `INSERT INTO space_members(space_id, user_id, role) VALUES (?,?, 'owner')`, sid, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetUser(ctx, id)
+}
+
+func (s *Store) GetUser(ctx context.Context, id int64) (*User, error) {
+	return scanUser(s.DB.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id=?`, id))
+}
+
+func (s *Store) GetUserByName(ctx context.Context, username string) (*User, error) {
+	return scanUser(s.DB.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE username=?`, username))
+}
+
+// ListUsers returns all users with usage statistics.
+func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+userCols+`,
+		(SELECT COALESCE(SUM(f.size),0) FROM files f JOIN spaces sp ON sp.id=f.space_id WHERE sp.owner_user_id=users.id AND f.deleted=0),
+		(SELECT COUNT(*) FROM files f JOIN spaces sp ON sp.id=f.space_id WHERE sp.owner_user_id=users.id AND f.deleted=0 AND f.is_dir=0),
+		(SELECT COUNT(*) FROM devices d WHERE d.user_id=users.id AND d.revoked=0)
+		FROM users ORDER BY username`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*User
+	for rows.Next() {
+		u := &User{}
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash,
+			&u.UsedBytes, &u.FileCount, &u.DeviceCount); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpdateUser(ctx context.Context, id int64, role string, disabled, readOnly bool, quota int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET role=?, disabled=?, read_only=?, quota_bytes=? WHERE id=?`, role, disabled, readOnly, quota, id)
+	if err == nil && disabled {
+		_, err = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=?`, id)
+	}
+	return err
+}
+
+// DeleteUser removes a user and, through cascades, their spaces, files,
+// tokens, devices and sessions. Their blobs are marked for garbage collection.
+func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE blobs b JOIN files f ON f.blob_id=b.id JOIN spaces sp ON sp.id=f.space_id
+			SET b.deleted_at=NOW(3) WHERE sp.owner_user_id=?`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id)
+		return err
+	})
+}
+
+// ResetKeys forgets a user's encryption keys and deletes all their files.
+// Used when the passphrase is lost: the data cannot be decrypted any more.
+func (s *Store) ResetKeys(ctx context.Context, id int64) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE blobs b JOIN files f ON f.blob_id=b.id JOIN spaces sp ON sp.id=f.space_id
+			SET b.deleted_at=NOW(3) WHERE sp.owner_user_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE f FROM files f JOIN spaces sp ON sp.id=f.space_id WHERE sp.owner_user_id=?`, id); err != nil {
+			return err
+		}
+		// Bump the seq so devices notice; they will see an empty space.
+		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET change_seq=change_seq+1 WHERE owner_user_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE space_members SET wrapped_space_key=NULL WHERE user_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=? AND device_id IS NOT NULL`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE users SET key_salt=NULL, wrapped_master_key=NULL WHERE id=?`, id)
+		return err
+	})
+}
+
+func (s *Store) SetPassword(ctx context.Context, id int64, password string) error {
+	h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.ExecContext(ctx, `UPDATE users SET password_hash=? WHERE id=?`, string(h), id)
+	return err
+}
+
+// CheckPassword verifies a web UI login. Only enabled admins may log in.
+func (s *Store) CheckPassword(ctx context.Context, username, password string) (*User, error) {
+	u, err := s.GetUserByName(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	if u.Disabled || u.Role != "admin" || !u.passwordHash.Valid ||
+		bcrypt.CompareHashAndPassword([]byte(u.passwordHash.String), []byte(password)) != nil {
+		return nil, ErrNotFound
+	}
+	return u, nil
+}
+
+// EnsureAdmin creates the bootstrap admin from the environment if missing.
+// An existing admin's password is left alone so it can be changed in the UI.
+func (s *Store) EnsureAdmin(ctx context.Context, username, password string) error {
+	if password == "" {
+		return errors.New("ADMIN_PASSWORD is not set")
+	}
+	u, err := s.GetUserByName(ctx, username)
+	if errors.Is(err, ErrNotFound) {
+		u, err = s.CreateUser(ctx, username, "admin", 0)
+		if err != nil {
+			return err
+		}
+		return s.SetPassword(ctx, u.ID, password)
+	}
+	if err != nil {
+		return err
+	}
+	if !u.passwordHash.Valid {
+		return s.SetPassword(ctx, u.ID, password)
+	}
+	return nil
+}
+
+// ---- tokens ----
+
+type Token struct {
+	ID        int64
+	UserID    int64
+	Username  string
+	Name      string
+	Prefix    string
+	CreatedAt time.Time
+	LastUsed  sql.NullTime
+	Revoked   bool
+}
+
+// CreateToken generates a login token. The plaintext is returned once and
+// never stored.
+func (s *Store) CreateToken(ctx context.Context, userID int64, name string) (string, error) {
+	secret, hash := NewSecret("gcd_")
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO tokens(user_id, name, token_hash, prefix) VALUES (?,?,?,?)`,
+		userID, name, hash, secret[:10])
+	return secret, err
+}
+
+func (s *Store) ListTokens(ctx context.Context) ([]Token, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT t.id, t.user_id, u.username, t.name, t.prefix, t.created_at, t.last_used, t.revoked
+		FROM tokens t JOIN users u ON u.id=t.user_id ORDER BY t.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Token
+	for rows.Next() {
+		var t Token
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Username, &t.Name, &t.Prefix, &t.CreatedAt, &t.LastUsed, &t.Revoked); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RevokeToken(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE tokens SET revoked=1 WHERE id=?`, id)
+	return err
+}
+
+// AuthenticateToken checks a username + token pair for client login.
+func (s *Store) AuthenticateToken(ctx context.Context, username, token string) (*User, error) {
+	var tokenID int64
+	err := s.DB.QueryRowContext(ctx, `SELECT t.id FROM tokens t JOIN users u ON u.id=t.user_id
+		WHERE t.token_hash=? AND u.username=? AND t.revoked=0 AND u.disabled=0`, HashSecret(token), username).Scan(&tokenID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.DB.ExecContext(ctx, `UPDATE tokens SET last_used=NOW(3) WHERE id=?`, tokenID)
+	return s.GetUserByName(ctx, username)
+}
+
+// ---- devices ----
+
+type Device struct {
+	ID        int64
+	UserID    int64
+	Username  string
+	Name      string
+	OS        string
+	CreatedAt time.Time
+	LastSeen  sql.NullTime
+	LastIP    sql.NullString
+	LatencyMS sql.NullFloat64
+	Revoked   bool
+}
+
+func (s *Store) CreateDevice(ctx context.Context, userID int64, name, os, ip string) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO devices(user_id, name, os, last_seen, last_ip) VALUES (?,?,?,NOW(3),?)`, userID, name, os, ip)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT d.id, d.user_id, u.username, d.name, d.os, d.created_at, d.last_seen, d.last_ip, d.latency_ms, d.revoked
+		FROM devices d JOIN users u ON u.id=d.user_id ORDER BY d.revoked, d.last_seen DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Device
+	for rows.Next() {
+		var d Device
+		if err := rows.Scan(&d.ID, &d.UserID, &d.Username, &d.Name, &d.OS, &d.CreatedAt, &d.LastSeen, &d.LastIP, &d.LatencyMS, &d.Revoked); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RevokeDevice(ctx context.Context, id int64) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE devices SET revoked=1 WHERE id=?`, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE device_id=?`, id)
+		return err
+	})
+}
+
+func (s *Store) TouchDevice(ctx context.Context, id int64, ip string) {
+	s.DB.ExecContext(ctx, `UPDATE devices SET last_seen=NOW(3), last_ip=? WHERE id=?`, ip, id)
+}
+
+func (s *Store) SetDeviceLatency(ctx context.Context, id int64, ms float64) {
+	s.DB.ExecContext(ctx, `UPDATE devices SET latency_ms=?, last_seen=NOW(3) WHERE id=?`, ms, id)
+}
+
+// ---- sessions ----
+
+type Session struct {
+	UserID   int64
+	DeviceID int64 // 0 for admin web sessions
+	CSRF     string
+}
+
+func (s *Store) CreateSession(ctx context.Context, userID, deviceID int64, ttl time.Duration) (token, csrf string, err error) {
+	token, hash := NewSecret("gcs_")
+	csrf, _ = NewSecret("")
+	var dev any
+	if deviceID != 0 {
+		dev = deviceID
+	}
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO sessions(token_hash, user_id, device_id, csrf, expires_at) VALUES (?,?,?,?,?)`,
+		hash, userID, dev, csrf, time.Now().Add(ttl).UTC())
+	return token, csrf, err
+}
+
+// LookupSession returns the session for token if it is valid and its user is
+// enabled (and its device, if any, not revoked).
+func (s *Store) LookupSession(ctx context.Context, token string) (*Session, error) {
+	var ss Session
+	var dev sql.NullInt64
+	err := s.DB.QueryRowContext(ctx, `SELECT s.user_id, s.device_id, s.csrf FROM sessions s
+		JOIN users u ON u.id=s.user_id LEFT JOIN devices d ON d.id=s.device_id
+		WHERE s.token_hash=? AND s.expires_at>NOW(3) AND u.disabled=0 AND (d.id IS NULL OR d.revoked=0)`,
+		HashSecret(token)).Scan(&ss.UserID, &dev, &ss.CSRF)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	ss.DeviceID = dev.Int64
+	return &ss, err
+}
+
+func (s *Store) DeleteSession(ctx context.Context, token string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, HashSecret(token))
+	return err
+}
+
+func (s *Store) PurgeExpiredSessions(ctx context.Context) {
+	s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<NOW(3)`)
+}

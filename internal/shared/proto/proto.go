@@ -1,0 +1,135 @@
+// Package proto holds the JSON types and path rules shared by the
+// Go-CloudDrive server and client.
+package proto
+
+import (
+	"errors"
+	"path"
+	"strings"
+)
+
+const APIPrefix = "/api/v1"
+
+// HTTP headers used by the file transfer endpoints.
+const (
+	HeaderCipherSHA256 = "X-Gocd-Cipher-Sha256" // hex SHA-256 of the encrypted body
+	HeaderContentMAC   = "X-Gocd-Content-Mac"   // hex keyed MAC of the plaintext
+	HeaderPlainSize    = "X-Gocd-Plain-Size"
+	HeaderMTime        = "X-Gocd-Mtime" // unix milliseconds
+)
+
+type LoginRequest struct {
+	Username   string `json:"username"`
+	Token      string `json:"token"`
+	DeviceName string `json:"device_name"`
+	OS         string `json:"os"`
+}
+
+type LoginResponse struct {
+	Session  string  `json:"session"`
+	UserID   int64   `json:"user_id"`
+	DeviceID int64   `json:"device_id"`
+	Spaces   []Space `json:"spaces"`
+	ReadOnly bool    `json:"read_only"`
+}
+
+// Space is a set of files with its own change sequence. Every user has one
+// personal space; shared spaces are a planned extension.
+type Space struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // personal | shared
+	Role     string `json:"role"` // owner | editor | viewer
+	Seq      int64  `json:"seq"`
+	ReadOnly bool   `json:"read_only"`
+}
+
+// Keys holds a user's wrapped key material. []byte fields are base64 in JSON.
+type Keys struct {
+	Salt             []byte           `json:"salt,omitempty"`
+	WrappedMasterKey []byte           `json:"wrapped_master_key,omitempty"`
+	SpaceKeys        map[int64][]byte `json:"space_keys,omitempty"` // space id -> space key wrapped by master key
+}
+
+// FileEntry is the server's view of one path in a space.
+type FileEntry struct {
+	ID           int64  `json:"id"`
+	Path         string `json:"path"`
+	IsDir        bool   `json:"is_dir"`
+	Size         int64  `json:"size"`        // plaintext size
+	CipherSize   int64  `json:"cipher_size"` // stored (encrypted) size
+	MTime        int64  `json:"mtime"`       // unix milliseconds
+	Version      int64  `json:"version"`
+	Deleted      bool   `json:"deleted"`
+	Seq          int64  `json:"seq"`
+	ContentMAC   string `json:"content_mac,omitempty"`
+	CipherSHA256 string `json:"cipher_sha256,omitempty"`
+}
+
+type ChangesResponse struct {
+	Entries []FileEntry `json:"entries"`
+	Seq     int64       `json:"seq"`      // highest seq included
+	HasMore bool        `json:"has_more"` // fetch again with since=Seq
+}
+
+type MkdirRequest struct {
+	Path string `json:"path"`
+}
+
+type MoveRequest struct {
+	From        string `json:"from"`
+	To          string `json:"to"`
+	BaseVersion int64  `json:"base_version"`
+}
+
+// MoveResponse lists the entries at the destination of a move.
+type MoveResponse struct {
+	Seq     int64       `json:"seq"`
+	Entries []FileEntry `json:"entries"`
+}
+
+// Event is pushed over the WebSocket when a space changes.
+type Event struct {
+	Type    string `json:"type"` // "changed"
+	SpaceID int64  `json:"space_id"`
+	Seq     int64  `json:"seq"`
+}
+
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
+
+var ErrBadPath = errors.New("invalid path")
+
+// CleanPath normalises a client path to the canonical form stored on the
+// server: forward slashes, no leading or trailing slash, no "." or ".."
+// elements. The root is "".
+func CleanPath(p string) (string, error) {
+	p = strings.ReplaceAll(p, "\\", "/")
+	if strings.ContainsRune(p, 0) {
+		return "", ErrBadPath
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == ".." {
+			return "", ErrBadPath
+		}
+	}
+	p = strings.Trim(path.Clean("/"+p), "/")
+	if len(p) > 1024 {
+		return "", ErrBadPath
+	}
+	return p, nil
+}
+
+// Parent returns the parent directory of a clean path ("" for top level).
+func Parent(p string) string {
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		return p[:i]
+	}
+	return ""
+}
+
+// IsUnder reports whether p equals dir or is inside it.
+func IsUnder(p, dir string) bool {
+	return dir == "" || p == dir || strings.HasPrefix(p, dir+"/")
+}

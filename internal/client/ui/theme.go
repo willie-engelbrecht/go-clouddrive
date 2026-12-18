@@ -1,0 +1,61 @@
+package ui
+
+import (
+	"embed"
+	"image/color"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/theme"
+)
+
+//go:embed icons/*.png icons/*.ico
+var iconFS embed.FS
+
+func iconResource(name string) fyne.Resource {
+	b, err := iconFS.ReadFile("icons/" + name + ".png")
+	if err != nil {
+		panic(err)
+	}
+	return fyne.NewStaticResource(name+".png", b)
+}
+
+// Brand colours (blue), shared with the web UI.
+var (
+	brand600 = color.NRGBA{0x1e, 0x6f, 0xd9, 0xff}
+	brand500 = color.NRGBA{0x3d, 0x8b, 0xf2, 0xff}
+	// Chart series: validated categorical slots 1 and 2 (light / dark).
+	seriesUp   = [2]color.NRGBA{{0x25, 0x7d, 0xe0, 0xff}, {0x33, 0x8c, 0xed, 0xff}}
+	seriesDown = [2]color.NRGBA{{0xf4, 0x72, 0x30, 0xff}, {0xe7, 0x66, 0x24, 0xff}}
+	statusGood = color.NRGBA{0x1b, 0x87, 0x3f, 0xff}
+	statusBad  = color.NRGBA{0xc6, 0x28, 0x28, 0xff}
+)
+
+// blueTheme is Fyne's default theme with the Go-CloudDrive blue accents.
+type blueTheme struct{}
+
+func (blueTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
+	switch n {
+	case theme.ColorNamePrimary, theme.ColorNameHyperlink:
+		if v == theme.VariantDark {
+			return brand500
+		}
+		return brand600
+	case theme.ColorNameFocus:
+		return color.NRGBA{0x1e, 0x6f, 0xd9, 0x66}
+	case theme.ColorNameSelection:
+		return color.NRGBA{0x1e, 0x6f, 0xd9, 0x40}
+	}
+	return theme.DefaultTheme().Color(n, v)
+}
+
+func (blueTheme) Font(s fyne.TextStyle) fyne.Resource     { return theme.DefaultTheme().Font(s) }
+func (blueTheme) Icon(n fyne.ThemeIconName) fyne.Resource { return theme.DefaultTheme().Icon(n) }
+func (blueTheme) Size(n fyne.ThemeSizeName) float32       { return theme.DefaultTheme().Size(n) }
+
+// variantIndex is 1 in dark mode, for picking series colours.
+func variantIndex() int {
+	if fyne.CurrentApp().Settings().ThemeVariant() == theme.VariantDark {
+		return 1
+	}
+	return 0
+}

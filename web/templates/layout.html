@@ -1,0 +1,39 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Go-CloudDrive</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/static/favicon.ico">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="logo"><img src="/static/favicon.svg" alt="">Go-CloudDrive</div>
+    <nav>
+      <a href="/admin/" {{if eq .Nav "dash"}}class="on"{{end}}>Dashboard</a>
+      <a href="/admin/users" {{if eq .Nav "users"}}class="on"{{end}}>Users</a>
+      <a href="/admin/tokens" {{if eq .Nav "tokens"}}class="on"{{end}}>Tokens</a>
+      <a href="/admin/devices" {{if eq .Nav "devices"}}class="on"{{end}}>Devices</a>
+      <a href="/admin/volumes" {{if eq .Nav "volumes"}}class="on"{{end}}>Volumes</a>
+      <a href="/admin/files" {{if eq .Nav "files"}}class="on"{{end}}>Files</a>
+      <a href="/admin/transfers" {{if eq .Nav "transfers"}}class="on"{{end}}>Transfers</a>
+    </nav>
+    <form method="post" action="/admin/logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <p class="who">Signed in as {{.Admin}}</p>
+      <button type="submit">Sign out</button>
+    </form>
+  </aside>
+  <main>
+    <h1>{{.Title}}</h1>
+    {{with .Flash}}<div class="flash ok">{{.}}</div>{{end}}
+    {{with .FlashErr}}<div class="flash err">{{.}}</div>{{end}}
+    {{template "content" .}}
+  </main>
+</div>
+</body>
+</html>{{end}}

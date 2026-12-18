@@ -1,0 +1,110 @@
+/* Go-CloudDrive admin theme (blue) */
+:root {
+  color-scheme: light;
+  --brand-900: #0d47a1;
+  --brand-700: #1565c0;
+  --brand-600: #1e6fd9;
+  --brand-500: #3d8bf2;
+  --brand-100: #e8f1fd;
+  --brand-50:  #f4f8fe;
+  --surface-0: #f4f6fa;
+  --surface-1: #ffffff;
+  --border:    #dfe5ee;
+  --text-primary:   #17202e;
+  --text-secondary: #5b6778;
+  --grid: #e9edf3;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --good: #1b873f;
+  --critical: #c62828;
+  --warning: #b26a00;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --brand-100: #16294a;
+    --brand-50:  #111d33;
+    --surface-0: #0e131b;
+    --surface-1: #161d28;
+    --border:    #263142;
+    --text-primary:   #e8edf5;
+    --text-secondary: #98a4b6;
+    --grid: #222c3b;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --good: #43b16a;
+    --critical: #ef6c6c;
+    --warning: #e0a43a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--surface-0); color: var(--text-primary); }
+a { color: var(--brand-600); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+.side { background: linear-gradient(180deg, var(--brand-700), var(--brand-900)); color: #fff; padding: 18px 12px; }
+.side .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; margin: 0 8px 22px; }
+.side .logo img { width: 34px; height: 34px; }
+.side nav a { display: block; color: #dce9fc; padding: 8px 12px; border-radius: 8px; margin-bottom: 2px; }
+.side nav a:hover { background: rgba(255,255,255,.10); text-decoration: none; }
+.side nav a.on { background: rgba(255,255,255,.18); color: #fff; font-weight: 600; }
+.side form { margin: 22px 8px 0; }
+.side .who { font-size: 12px; color: #b9d2f6; margin: 0 8px; }
+main { padding: 24px 32px; max-width: 1400px; }
+h1 { font-size: 22px; margin: 0 0 18px; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; margin-bottom: 18px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+.tile .k { color: var(--text-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.tile .v { font-size: 24px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.tile .s { color: var(--text-secondary); font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; }
+.chart { position: relative; height: 240px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+th { color: var(--text-secondary); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+td.num, th.num { text-align: right; }
+tr:hover td { background: var(--brand-50); }
+input, select { font: inherit; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface-1); color: var(--text-primary); }
+input:focus, select:focus { outline: 2px solid var(--brand-500); outline-offset: 0; }
+button, .btn { font: inherit; padding: 7px 14px; border-radius: 7px; border: 1px solid var(--brand-600);
+  background: var(--brand-600); color: #fff; cursor: pointer; display: inline-block; }
+button:hover, .btn:hover { background: var(--brand-700); text-decoration: none; }
+button.ghost { background: transparent; color: var(--brand-600); }
+button.ghost:hover { background: var(--brand-100); }
+button.danger { background: transparent; border-color: var(--critical); color: var(--critical); }
+button.danger:hover { background: var(--critical); color: #fff; }
+.side button { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.3); width: 100%; }
+form.inline { display: inline; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.row label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.flash { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; border: 1px solid; }
+.flash.ok { background: color-mix(in srgb, var(--good) 12%, var(--surface-1)); border-color: var(--good); }
+.flash.err { background: color-mix(in srgb, var(--critical) 12%, var(--surface-1)); border-color: var(--critical); }
+.secret { font-family: ui-monospace, Consolas, monospace; font-size: 15px; padding: 10px 12px; background: var(--brand-100);
+  border-radius: 8px; user-select: all; word-break: break-all; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; border: 1px solid var(--border); color: var(--text-secondary); }
+.badge.good { border-color: var(--good); color: var(--good); }
+.badge.bad { border-color: var(--critical); color: var(--critical); }
+.badge.warn { border-color: var(--warning); color: var(--warning); }
+.bar { height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; min-width: 120px; }
+.bar > span { display: block; height: 100%; background: var(--brand-600); border-radius: 4px; }
+.muted { color: var(--text-secondary); }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: var(--surface-1); color: var(--text-primary); }
+.seg button.on { background: var(--brand-600); color: #fff; }
+details summary { cursor: pointer; color: var(--brand-600); font-size: 13px; margin-top: 8px; }
+details table { font-size: 12px; margin-top: 6px; }
+.login { min-height: 100vh; display: grid; place-items: center;
+  background: radial-gradient(circle at 30% 20%, var(--brand-500), var(--brand-900)); }
+.login .card { width: 340px; }
+.login .card h1 { display: flex; align-items: center; gap: 10px; }
+.login .card img { width: 40px; }
+.login label { display: block; margin-bottom: 12px; font-size: 13px; color: var(--text-secondary); }
+.login input { width: 100%; margin-top: 4px; }
+.login button { width: 100%; padding: 9px; }

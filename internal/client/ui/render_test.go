@@ -1,0 +1,80 @@
+package ui
+
+import (
+	"image/png"
+	"io"
+	"log/slog"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+
+	"go-clouddrive/internal/client/core"
+	"go-clouddrive/internal/client/state"
+)
+
+// TestRenderWindows renders each window offscreen with synthetic data and,
+// if GOCD_RENDER_DIR is set, saves PNG screenshots there for review.
+func TestRenderWindows(t *testing.T) {
+	t.Setenv("GOCD_NO_KEYRING", "1")
+	fa := test.NewTempApp(t)
+	fa.Settings().SetTheme(blueTheme{})
+
+	c, err := core.Open(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Cfg.ServerURL, c.Cfg.Username = "https://cloud.example.com:8443", "willie"
+
+	// Synthetic performance data: 5 minutes of samples.
+	now := time.Now()
+	for i := 300; i > 0; i-- {
+		ts := now.Add(-time.Duration(i) * time.Second)
+		up := math.Max(0, 6e6*math.Sin(float64(i)/25)+2e6)
+		down := math.Max(0, 9e6*math.Cos(float64(i)/40)+1e6)
+		c.Stats.UpRate.Add(ts, up)
+		c.Stats.DownRate.Add(ts, down)
+		if i%10 == 0 {
+			c.Stats.Latency.Add(ts, 3+2*math.Sin(float64(i)/30))
+		}
+	}
+	c.Stats.TotalUp.Store(5 << 30)
+	c.Stats.TotalDown.Store(7 << 30)
+	c.Stats.SessionUp.Store(420 << 20)
+	c.Stats.SessionDown.Store(910 << 20)
+	c.Stats.FilesUp.Store(314)
+	c.Stats.FilesDown.Store(517)
+	for i, p := range []string{"photos/2026/img_12.jpg", "big files/disk image.iso", "notes.txt", "proj1/suba/file6.dat"} {
+		c.State.AddHistory(state.Record{Time: now.Add(-time.Duration(i) * time.Minute), Up: i%2 == 0, Path: p,
+			Bytes: int64(1+i*i) << 20, Duration: time.Duration(200+i*300) * time.Millisecond, OK: i != 3, Err: map[bool]string{true: "", false: "server: 507 quota exceeded"}[i != 3]})
+	}
+
+	a := &App{fyne: fa, c: c, log: slog.Default(), cfgDir: t.TempDir(), windows: map[string]fyne.Window{}, visible: map[string]bool{},
+		drive: "Z:"}
+	a.showPerformance()
+	a.showHistory()
+	a.showSettings()
+	a.showLogin()
+
+	out := os.Getenv("GOCD_RENDER_DIR")
+	for name, w := range a.windows {
+		img := w.Canvas().Capture()
+		if img.Bounds().Dx() < 100 {
+			t.Errorf("%s: empty render", name)
+		}
+		if out == "" {
+			continue
+		}
+		f, err := os.Create(filepath.Join(out, name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		png.Encode(f, img)
+		f.Close()
+	}
+}

@@ -1,0 +1,179 @@
+# Go-CloudDrive
+
+A self-hosted file sync service: a Go server with an admin web UI, and a desktop
+client (Windows, Linux, macOS) that keeps a local folder in sync across computers.
+File contents are encrypted on the client; the server only stores ciphertext.
+
+## How it works
+
+- **Server** (`cmd/server`): REST + WebSocket API for clients, admin web UI at
+  `/admin/`, MySQL for users, devices, tokens and file metadata, and one or more
+  storage volumes (directories) for encrypted blobs.
+- **Client** (`cmd/client`): tray app (Fyne). It syncs `~/GoCloudDrive` (or a
+  folder you choose) and, on Windows, maps that folder to a free drive letter.
+  Changes are picked up by a file watcher and uploaded in parallel; other clients
+  are told over a WebSocket and download straight away.
+- **Encryption**: on the first sign-in the user picks a passphrase. A random
+  master key is wrapped with an Argon2id key from that passphrase; every file
+  gets its own key and is encrypted with AES-256-GCM in 1 MiB chunks. The
+  server never sees the passphrase or any key, so **a forgotten passphrase
+  cannot be recovered** (an admin can only "Reset keys", which makes the
+  existing files unreadable).
+- **Integrity**: the server checks the SHA-256 of every uploaded ciphertext;
+  the client checks it again on download and verifies a keyed MAC of the
+  plaintext before a file is put in place.
+- Paths, sizes and timestamps are stored in plain text so the admin UI can show
+  them. Files live in *spaces* (today: one personal space per user) so that
+  sharing can be added later without re-encrypting anything.
+
+## Server
+
+### Configuration
+
+Copy `.env.example` to `.env` and fill it in. The MySQL user needs rights to
+create tables in `DB_NAME` (migrations run at start-up), and to create and drop
+`DB_TEST_NAME*` databases if you run the integration tests.
+
+| Key | Meaning |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | MySQL connection |
+| `DB_TEST_NAME` | prefix for throw-away test databases |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | admin account created on first start |
+| `LISTEN_ADDR` | default `:8443` |
+| `PUBLIC_URL` | the URL clients use |
+| `TLS_CERT`, `TLS_KEY` | PEM files; empty = plain HTTP (testing only) |
+| `DEFAULT_VOLUME_PATH` | first storage volume, created if no volume exists |
+| `MAX_TRANSFERS_PER_USER` | parallel transfers per user before the server answers 429 |
+
+### Run in a container (podman)
+
+From the repository root on Linux (or a WSL distro):
+
+```sh
+deploy/run-dev.sh .env
+```
+
+The script builds the image from `deploy/Containerfile`, creates
+`~/gocd-data` (override with `DATA_DIR=`), mounts it at `/data`, generates a
+self-signed certificate in `~/gocd-data/tls` (skip with `NO_TLS=1`), starts the
+container `gocd-server` with `--network=host` and waits for the health check.
+Blobs end up in `~/gocd-data/vol1`.
+
+To add more storage, mount another host directory into the container (for
+example `-v /srv/disk2:/data/vol2:Z`) and add `/data/vol2` on the **Volumes**
+page. New uploads go to the active volume with the most free space.
+
+### Run without a container
+
+```sh
+go build -o bin/gocd-server ./cmd/server
+bin/gocd-server -env .env
+```
+
+### Admin web UI
+
+Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
+
+- **Dashboard** – users, files, stored bytes, total data in and out, latency,
+  and charts for bandwidth, latency, file count and transfers (1 h to 30 days).
+- **Users** – create, disable, set read-only, set quota, reset keys, delete.
+- **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
+- **Devices**, **Volumes**, **Files** (metadata only) and **Transfers**.
+
+## Client
+
+### Build
+
+Fyne needs cgo and a C compiler.
+
+**Windows** (MinGW-w64 / TDM-GCC on `PATH`):
+
+```sh
+go build -ldflags "-s -w -H windowsgui" -o bin/gocd.exe ./cmd/client
+```
+
+`-s -w` is required with TDM-GCC 10.x: without it the resulting exe does not
+start ("not a valid application"). The icon and version info come from
+`cmd/client/rsrc_windows_*.syso`. To regenerate them, run this in `cmd/client`:
+
+```sh
+go install github.com/tc-hib/go-winres@latest
+go-winres simply --icon ../../assets/icon.ico --manifest gui --product-name Go-CloudDrive \
+  --file-description "Go-CloudDrive client" --product-version 0.1.0 --file-version 0.1.0 \
+  --original-filename gocd.exe
+```
+
+**Linux** (Fedora package names):
+
+```sh
+sudo dnf install golang gcc libX11-devel libXcursor-devel libXrandr-devel \
+  libXinerama-devel libXi-devel libXxf86vm-devel mesa-libGL-devel
+go build -o bin/gocd ./cmd/client
+```
+
+**macOS**: `go build -o bin/gocd ./cmd/client` with the Xcode command-line
+tools installed (not tested yet).
+
+### Use
+
+1. In the admin UI create a user and then a token for that user.
+2. Start the client. Choose **Sign in…** in the tray menu and enter the
+   server URL, the username and the token. For a self-signed certificate the
+   client shows its fingerprint. Compare it with
+   `openssl x509 -in ~/gocd-data/tls/server.crt -noout -fingerprint -sha256`
+   on the server before trusting it.
+3. Choose a passphrase. On every other computer, enter the same passphrase.
+4. Put files in the sync folder (or the drive letter shown in the tray menu).
+
+The tray icon shows the state: synced, syncing, paused, offline or error.
+The menu has Start, Stop, Pause/Resume, Sync now, **Transfer history**
+(each upload and download with size, speed and time), **Performance** (speed,
+latency and total charts), **Settings** (folder, drive letter, parallel
+transfers, start at sign-in) and Sign in/Sign out. Signing out keeps your local
+files.
+
+On Windows the sync folder is mapped with `subst` to the first free letter,
+counting down from Z:. The client reuses the same letter while it stays free,
+and you can choose a fixed letter in Settings. "Start at sign-in" uses the
+`HKCU\…\Run` key on Windows, `~/.config/autostart` on Linux and a LaunchAgent
+on macOS.
+
+Linux note: the tray icon needs a StatusNotifier host. On GNOME install the
+"AppIndicator and KStatusNotifierItem Support" extension. Without one, the client
+still syncs, but there is no tray menu.
+
+### Command line
+
+```
+gocd [--config-dir DIR] [gui]                 tray app (default)
+gocd [--config-dir DIR] gui --show history|perf|settings|login
+gocd [--config-dir DIR] login --server URL --user NAME --token TOKEN [--sync-dir DIR] [--trust-cert]
+gocd [--config-dir DIR] run --headless        sync without a GUI
+gocd [--config-dir DIR] status
+gocd [--config-dir DIR] logout
+```
+
+The passphrase is read from the terminal, or from `GOCD_PASSPHRASE`.
+Configuration lives in the OS config dir (`%AppData%\GoCloudDrive`,
+`~/.config/GoCloudDrive`). Secrets go into the OS keyring when one is available
+(`GOCD_NO_KEYRING=1` uses a 0600 file instead). `status` reads the local
+database, so it only works while no client is running for that config dir.
+
+### Conflicts
+
+If a file was changed on two computers before they synced, both versions are
+kept. The one that lost is renamed `name (conflict <computer> <date>).ext`. An
+edit beats a delete.
+
+## Development
+
+```sh
+go vet ./...
+GOCD_TEST_ENV=path/to/test.env go test ./... -count=1
+```
+
+The server and end-to-end tests need MySQL. They read the env file named by
+`GOCD_TEST_ENV` (default: the repository's `.env`) and are skipped if it does
+not exist. `internal/client/e2e_test.go` runs a real server and two
+clients and checks bulk copy, edits, renames, deletes and conflicts.
+`go run ./cmd/iconsgen` regenerates all icons from `assets/icon.svg`.

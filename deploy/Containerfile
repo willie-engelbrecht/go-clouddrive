@@ -1,0 +1,19 @@
+# Go-CloudDrive server image.
+# Build from the repository root:  podman build -f deploy/Containerfile -t gocd-server .
+FROM docker.io/library/golang:1.27 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocd-server ./cmd/server
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/gocd-server /usr/local/bin/gocd-server
+ENV LISTEN_ADDR=:8443 \
+    DEFAULT_VOLUME_PATH=/data/vol1
+VOLUME ["/data"]
+EXPOSE 8443
+USER nonroot:nonroot
+HEALTHCHECK --interval=30s --timeout=6s --start-period=60s --retries=3 \
+  CMD ["/usr/local/bin/gocd-server", "-healthcheck", "-env", ""]
+ENTRYPOINT ["/usr/local/bin/gocd-server", "-env", ""]

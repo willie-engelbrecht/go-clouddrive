@@ -1,0 +1,49 @@
+{{define "content"}}
+<div class="card">
+  <h2>Create user</h2>
+  <form method="post" action="/admin/users" class="row">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>Username<input name="username" required pattern="[A-Za-z0-9._\-@]{2,64}" title="2-64 letters, digits, . _ - @"></label>
+    <label>Role<select name="role"><option value="user">User</option><option value="admin">Admin</option></select></label>
+    <label>Quota (GB, 0 = unlimited)<input name="quota_gb" type="number" min="0" step="0.1" value="0" style="width:130px"></label>
+    <label>Admin password (admins only)<input name="password" type="password" autocomplete="new-password"></label>
+    <button type="submit">Create user</button>
+  </form>
+</div>
+<div class="card">
+  <table>
+    <thead><tr><th>User</th><th>Role</th><th>Status</th><th class="num">Files</th><th>Usage</th><th class="num">Devices</th><th>Encryption</th><th>Settings</th><th></th></tr></thead>
+    <tbody>
+    {{range .Data}}
+    <tr>
+      <td><strong>{{.Username}}</strong><div class="muted" style="font-size:12px">since {{date .CreatedAt}}</div></td>
+      <td>{{.Role}}</td>
+      <td>{{if .Disabled}}<span class="badge bad">disabled</span>{{else if .ReadOnly}}<span class="badge warn">read-only</span>{{else}}<span class="badge good">active</span>{{end}}</td>
+      <td class="num">{{.FileCount}}</td>
+      <td>{{bytes .UsedBytes}}{{if gt .QuotaBytes 0}} of {{bytes .QuotaBytes}}<div class="bar"><span style="width:{{pct .UsedBytes .QuotaBytes}}%"></span></div>{{end}}</td>
+      <td class="num">{{.DeviceCount}}</td>
+      <td>{{if .HasKeys}}<span class="badge good">set up</span>{{else}}<span class="badge">not yet</span>{{end}}</td>
+      <td>
+        <form method="post" action="/admin/users/{{.ID}}" class="row">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <select name="role"><option value="user" {{if eq .Role "user"}}selected{{end}}>User</option><option value="admin" {{if eq .Role "admin"}}selected{{end}}>Admin</option></select>
+          <label style="flex-direction:row;align-items:center"><input type="checkbox" name="disabled" {{if .Disabled}}checked{{end}}>Disabled</label>
+          <label style="flex-direction:row;align-items:center"><input type="checkbox" name="read_only" {{if .ReadOnly}}checked{{end}}>Read-only</label>
+          <input name="quota_gb" type="number" min="0" step="0.1" value="{{gb .QuotaBytes}}" style="width:80px" title="Quota in GB">
+          <button class="ghost" type="submit">Save</button>
+        </form>
+      </td>
+      <td style="white-space:nowrap">
+        <a class="btn" href="/admin/tokens?user={{.ID}}" style="padding:5px 10px">Token</a>
+        <a href="/admin/files?user={{.ID}}">Files</a>
+        <form method="post" action="/admin/users/{{.ID}}/reset-keys" class="inline" onsubmit="return confirm('Reset encryption for {{.Username}}? ALL of this user\'s files are deleted, because they cannot be decrypted without the passphrase.')">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit" title="Use when the user lost their passphrase">Reset keys</button></form>
+        <form method="post" action="/admin/users/{{.ID}}/delete" class="inline" onsubmit="return confirm('Delete user {{.Username}} and all their files?')">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Delete</button></form>
+      </td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}

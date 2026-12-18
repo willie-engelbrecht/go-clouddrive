@@ -1,0 +1,101 @@
+// Package server wires the Go-CloudDrive server together.
+package server
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"go-clouddrive/internal/server/admin"
+	"go-clouddrive/internal/server/api"
+	"go-clouddrive/internal/server/config"
+	"go-clouddrive/internal/server/db"
+	"go-clouddrive/internal/server/metrics"
+	"go-clouddrive/internal/server/storage"
+)
+
+type Server struct {
+	Cfg     *config.Config
+	Store   *db.Store
+	Storage *storage.Storage
+	Metrics *metrics.Metrics
+	Handler http.Handler
+}
+
+// New opens the database, prepares storage and builds the HTTP handler.
+func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error) {
+	store, err := db.Open(ctx, cfg.DSN(dbName), 60*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.EnsureAdmin(ctx, cfg.AdminUser, cfg.AdminPassword); err != nil {
+		store.Close()
+		return nil, err
+	}
+	st := storage.New(store)
+	if err := st.EnsureDefaultVolume(ctx, cfg.DefaultVolumePath); err != nil {
+		store.Close()
+		return nil, err
+	}
+	m := metrics.New()
+	mux := http.NewServeMux()
+	(&api.API{Store: store, Storage: st, Metrics: m, Hub: api.NewHub(), Limiter: api.NewLimiter(cfg.MaxTransfersPerUser)}).Register(mux)
+	adm, err := admin.New(store, m, cfg.TLSCert != "")
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	adm.Register(mux)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := store.DB.PingContext(r.Context()); err != nil {
+			http.Error(w, "db: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok"))
+	})
+	return &Server{Cfg: cfg, Store: store, Storage: st, Metrics: m, Handler: logRequests(mux)}, nil
+}
+
+// RunBackground starts metrics flushing, blob GC and session cleanup.
+func (s *Server) RunBackground(ctx context.Context) {
+	go s.Metrics.Run(ctx, s.Store)
+	go s.Storage.RunGC(ctx, 10*time.Minute, 5*time.Minute)
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			s.Store.PurgeExpiredSessions(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController and websocket.Accept reach the
+// underlying writer (needed for hijacking).
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func logRequests(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: 200}
+		h.ServeHTTP(sw, r)
+		if sw.status >= 400 || time.Since(start) > 5*time.Second {
+			slog.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "dur", time.Since(start).Round(time.Millisecond))
+		}
+	})
+}
