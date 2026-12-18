@@ -23,6 +23,7 @@ import (
 	"github.com/coder/websocket"
 
 	"go-clouddrive/internal/shared/proto"
+	"go-clouddrive/internal/shared/version"
 )
 
 // Error is a non-2xx response from the server.
@@ -159,6 +160,7 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body io.Re
 		req.Header.Set("Authorization", "Bearer "+s)
 	}
 	req.Header.Set("User-Agent", "Go-CloudDrive-client")
+	req.Header.Set(proto.HeaderVersion, version.Version)
 	return req, nil
 }
 
@@ -320,7 +322,7 @@ func (c *Client) Events(ctx context.Context) (<-chan proto.Event, error) {
 	u := strings.Replace(c.base, "http", "ws", 1) + proto.APIPrefix + "/ws"
 	conn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{
 		HTTPClient: c.hc,
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.Session()}},
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.Session()}, proto.HeaderVersion: {version.Version}},
 	})
 	if err != nil {
 		return nil, err

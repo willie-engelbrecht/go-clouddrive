@@ -16,6 +16,7 @@ const (
 	HeaderContentMAC   = "X-Gocd-Content-Mac"   // hex keyed MAC of the plaintext
 	HeaderPlainSize    = "X-Gocd-Plain-Size"
 	HeaderMTime        = "X-Gocd-Mtime" // unix milliseconds
+	HeaderVersion      = "X-Gocd-Version" // client build, dd-mm-yy.nn
 )
 
 type LoginRequest struct {

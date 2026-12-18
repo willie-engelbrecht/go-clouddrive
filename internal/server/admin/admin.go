@@ -26,6 +26,7 @@ import (
 	"go-clouddrive/internal/server/metrics"
 	"go-clouddrive/internal/server/storage"
 	"go-clouddrive/internal/shared/proto"
+	"go-clouddrive/internal/shared/version"
 	"go-clouddrive/web"
 )
 
@@ -54,6 +55,7 @@ type Page struct {
 
 var funcs = template.FuncMap{
 	"assetVersion": func() string { return assetVersion },
+	"version":      func() string { return version.Version },
 	"bytes":        HumanBytes,
 	"date":         func(t time.Time) string { return t.Local().Format("2006-01-02") },
 	"datetime":     func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") },
@@ -303,17 +305,38 @@ func ago(t time.Time) string {
 
 // ---- pages ----
 
+// dashboard shows the whole server, or one device with ?device=id.
 func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
-	t, err := a.Store.Totals(r.Context())
+	devs, err := a.Store.ListDevices(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var dev *db.Device
+	id, _ := strconv.ParseInt(r.URL.Query().Get("device"), 10, 64)
+	for i := range devs {
+		if devs[i].ID == id {
+			dev = &devs[i]
+		}
+	}
+	var t *db.Totals
+	if dev == nil {
+		id = 0
+		t, err = a.Store.Totals(r.Context())
+	} else {
+		t, err = a.Store.DeviceTotals(r.Context(), id)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	// Include traffic that has not been flushed to the database yet.
-	live := a.Metrics.Live()
+	live := a.Metrics.Live(id)
 	t.BytesIn += live.BytesIn
 	t.BytesOut += live.BytesOut
-	a.render(w, r, "dashboard", "Dashboard", map[string]any{"Totals": t})
+	t.Uploads += live.Uploads
+	t.Downloads += live.Downloads
+	a.render(w, r, "dashboard", "Dashboard", map[string]any{"Totals": t, "Devices": devs, "Device": dev})
 }
 
 // metricsJSON returns the dashboard series for a time range, bucketed so a
@@ -331,7 +354,14 @@ func (a *Admin) metricsJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	end := time.Now().Truncate(rg.bucket).Add(rg.bucket)
 	start := end.Add(-rg.span)
-	rows, err := a.Store.MetricsSince(r.Context(), start)
+	dev, _ := strconv.ParseInt(r.URL.Query().Get("device"), 10, 64)
+	var rows []db.MinuteMetrics
+	var err error
+	if dev == 0 {
+		rows, err = a.Store.MetricsSince(r.Context(), start)
+	} else {
+		rows, err = a.Store.DeviceMetricsSince(r.Context(), dev, start)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -373,8 +403,10 @@ func (a *Admin) metricsJSON(w http.ResponseWriter, r *http.Request) {
 		Files         []*int64     `json:"files"`
 		BucketSeconds int          `json:"bucket_seconds"`
 		Live          metrics.Live `json:"live"`
-	}{BucketSeconds: int(secs), Live: a.Metrics.Live()}
-	if out.Live.LatencyMS == nil {
+	}{BucketSeconds: int(secs), Live: a.Metrics.Live(dev)}
+	if dev != 0 {
+		out.Live.LatencyMS = a.Store.DeviceLatency(r.Context(), dev) // nil when offline
+	} else if out.Live.LatencyMS == nil {
 		out.Live.LatencyMS = a.Store.AvgDeviceLatency(r.Context())
 	}
 	for i, b := range bs {

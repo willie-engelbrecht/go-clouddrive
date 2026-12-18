@@ -1,5 +1,6 @@
 // Package metrics counts server traffic in memory and stores a row per
-// minute in MySQL for the admin dashboard.
+// minute in MySQL for the admin dashboard: one for the whole server and one
+// per device that was active in that minute.
 package metrics
 
 import (
@@ -13,11 +14,11 @@ import (
 	"go-clouddrive/internal/server/db"
 )
 
-type Metrics struct {
+// counters is the traffic of the whole server or of one device.
+type counters struct {
 	bytesIn, bytesOut    atomic.Int64
-	requests             atomic.Int64
 	uploads, downloads   atomic.Int64
-	ActiveUp, ActiveDown atomic.Int64
+	activeUp, activeDown atomic.Int64
 
 	mu          sync.Mutex
 	latSum      float64
@@ -25,47 +26,93 @@ type Metrics struct {
 	lastLatency *float64
 }
 
-func New() *Metrics { return &Metrics{} }
+type Metrics struct {
+	all      counters
+	requests atomic.Int64
 
-func (m *Metrics) Request()       { m.requests.Add(1) }
-func (m *Metrics) UploadDone()    { m.uploads.Add(1) }
-func (m *Metrics) DownloadDone()  { m.downloads.Add(1) }
-func (m *Metrics) AddIn(n int64)  { m.bytesIn.Add(n) }
-func (m *Metrics) AddOut(n int64) { m.bytesOut.Add(n) }
-
-// Latency records one round-trip time measurement to a client.
-func (m *Metrics) Latency(d time.Duration) {
-	m.mu.Lock()
-	m.latSum += float64(d.Microseconds()) / 1000
-	m.latCount++
-	m.mu.Unlock()
+	mu  sync.Mutex
+	dev map[int64]*counters // one entry per device seen since start
 }
 
-// CountReader counts bytes read through r as inbound traffic.
-func (m *Metrics) CountReader(r io.Reader) io.Reader { return &countReader{r, m} }
+func New() *Metrics { return &Metrics{dev: map[int64]*counters{}} }
 
-// CountWriter counts bytes written through w as outbound traffic.
-func (m *Metrics) CountWriter(w io.Writer) io.Writer { return &countWriter{w, m} }
+// device returns the counters of a device, creating them on first use.
+func (m *Metrics) device(id int64) *counters {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.dev[id]
+	if c == nil {
+		c = &counters{}
+		m.dev[id] = c
+	}
+	return c
+}
+
+func (m *Metrics) Request() { m.requests.Add(1) }
+
+func (m *Metrics) UploadDone(dev int64) {
+	m.all.uploads.Add(1)
+	m.device(dev).uploads.Add(1)
+}
+
+func (m *Metrics) DownloadDone(dev int64) {
+	m.all.downloads.Add(1)
+	m.device(dev).downloads.Add(1)
+}
+
+// Active counts a transfer of a device as running until done is called.
+func (m *Metrics) Active(dev int64, up bool) (done func()) {
+	a, d := &m.all.activeDown, &m.device(dev).activeDown
+	if up {
+		a, d = &m.all.activeUp, &m.device(dev).activeUp
+	}
+	a.Add(1)
+	d.Add(1)
+	return func() { a.Add(-1); d.Add(-1) }
+}
+
+// Latency records one round-trip time measurement to a device.
+func (m *Metrics) Latency(dev int64, d time.Duration) {
+	ms := float64(d.Microseconds()) / 1000
+	for _, c := range []*counters{&m.all, m.device(dev)} {
+		c.mu.Lock()
+		c.latSum += ms
+		c.latCount++
+		c.mu.Unlock()
+	}
+}
+
+// CountReader counts bytes read through r as inbound traffic of a device.
+func (m *Metrics) CountReader(dev int64, r io.Reader) io.Reader {
+	return &countReader{r, &m.all.bytesIn, &m.device(dev).bytesIn}
+}
+
+// CountWriter counts bytes written through w as outbound traffic of a device.
+func (m *Metrics) CountWriter(dev int64, w io.Writer) io.Writer {
+	return &countWriter{w, &m.all.bytesOut, &m.device(dev).bytesOut}
+}
 
 type countReader struct {
-	r io.Reader
-	m *Metrics
+	r        io.Reader
+	all, dev *atomic.Int64
 }
 
 func (c *countReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
-	c.m.bytesIn.Add(int64(n))
+	c.all.Add(int64(n))
+	c.dev.Add(int64(n))
 	return n, err
 }
 
 type countWriter struct {
-	w io.Writer
-	m *Metrics
+	w        io.Writer
+	all, dev *atomic.Int64
 }
 
 func (c *countWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
-	c.m.bytesOut.Add(int64(n))
+	c.all.Add(int64(n))
+	c.dev.Add(int64(n))
 	return n, err
 }
 
@@ -84,30 +131,72 @@ func (m *Metrics) Run(ctx context.Context, store *db.Store) {
 	}
 }
 
-func (m *Metrics) flush(ctx context.Context, store *db.Store, minute time.Time) {
-	row := db.MinuteMetrics{
+// take resets the counters and returns the minute's row. sampled reports
+// whether latency was measured in this minute.
+func (c *counters) take(minute time.Time) (row db.MinuteMetrics, sampled bool) {
+	row = db.MinuteMetrics{
 		TS:        minute,
-		BytesIn:   m.bytesIn.Swap(0),
-		BytesOut:  m.bytesOut.Swap(0),
-		Requests:  m.requests.Swap(0),
-		Uploads:   m.uploads.Swap(0),
-		Downloads: m.downloads.Swap(0),
+		BytesIn:   c.bytesIn.Swap(0),
+		BytesOut:  c.bytesOut.Swap(0),
+		Uploads:   c.uploads.Swap(0),
+		Downloads: c.downloads.Swap(0),
 	}
-	m.mu.Lock()
-	if m.latCount > 0 {
-		v := m.latSum / float64(m.latCount)
-		m.lastLatency = &v
+	c.mu.Lock()
+	if c.latCount > 0 {
+		v := c.latSum / float64(c.latCount)
+		c.lastLatency = &v
+		sampled = true
 	}
-	row.AvgLatencyMS = m.lastLatency
-	m.latSum, m.latCount = 0, 0
-	m.mu.Unlock()
+	row.AvgLatencyMS = c.lastLatency
+	c.latSum, c.latCount = 0, 0
+	c.mu.Unlock()
+	return row, sampled
+}
 
+func (m *Metrics) flush(ctx context.Context, store *db.Store, minute time.Time) {
+	row, _ := m.all.take(minute)
+	row.Requests = m.requests.Swap(0)
 	if t, err := store.Totals(ctx); err == nil {
 		row.FilesTotal = t.Files
 		row.StoredBytes = t.StoredCipher
 	}
 	if err := store.InsertMetrics(ctx, row); err != nil {
 		slog.Error("metrics flush", "err", err)
+	}
+
+	// A device gets a row when it was connected (the server pings it every
+	// 15 s) or moved data in this minute.
+	m.mu.Lock()
+	devs := make(map[int64]*counters, len(m.dev))
+	for id, c := range m.dev {
+		devs[id] = c
+	}
+	m.mu.Unlock()
+	var rows []db.DeviceMinute
+	var ids []int64
+	for id, c := range devs {
+		r, sampled := c.take(minute)
+		if !sampled {
+			if r.BytesIn+r.BytesOut+r.Uploads+r.Downloads == 0 {
+				continue
+			}
+			r.AvgLatencyMS = nil
+		}
+		rows = append(rows, db.DeviceMinute{DeviceID: id, MinuteMetrics: r})
+		ids = append(ids, id)
+	}
+	if len(rows) == 0 {
+		return
+	}
+	files, err := store.DeviceFileCounts(ctx, ids)
+	if err != nil {
+		slog.Error("metrics flush: device files", "err", err)
+	}
+	for i := range rows {
+		rows[i].FilesTotal = files[rows[i].DeviceID]
+	}
+	if err := store.InsertDeviceMetrics(ctx, rows); err != nil {
+		slog.Error("metrics flush: devices", "err", err)
 	}
 }
 
@@ -117,19 +206,28 @@ type Live struct {
 	ActiveDownloads int64    `json:"active_downloads"`
 	BytesIn         int64    `json:"bytes_in"`
 	BytesOut        int64    `json:"bytes_out"`
+	Uploads         int64    `json:"-"`
+	Downloads       int64    `json:"-"`
 	LatencyMS       *float64 `json:"latency_ms"`
 }
 
-func (m *Metrics) Live() Live {
-	m.mu.Lock()
-	lat := m.lastLatency
-	if m.latCount > 0 {
-		v := m.latSum / float64(m.latCount)
+// Live returns the unflushed counters of a device, or of the whole server
+// when dev is 0.
+func (m *Metrics) Live(dev int64) Live {
+	c := &m.all
+	if dev != 0 {
+		c = m.device(dev)
+	}
+	c.mu.Lock()
+	lat := c.lastLatency
+	if c.latCount > 0 {
+		v := c.latSum / float64(c.latCount)
 		lat = &v
 	}
-	m.mu.Unlock()
+	c.mu.Unlock()
 	return Live{
-		ActiveUploads: m.ActiveUp.Load(), ActiveDownloads: m.ActiveDown.Load(),
-		BytesIn: m.bytesIn.Load(), BytesOut: m.bytesOut.Load(), LatencyMS: lat,
+		ActiveUploads: c.activeUp.Load(), ActiveDownloads: c.activeDown.Load(),
+		BytesIn: c.bytesIn.Load(), BytesOut: c.bytesOut.Load(),
+		Uploads: c.uploads.Load(), Downloads: c.downloads.Load(), LatencyMS: lat,
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"go-clouddrive/internal/client/core"
 	"go-clouddrive/internal/client/platform"
 	"go-clouddrive/internal/client/syncengine"
+	"go-clouddrive/internal/shared/version"
 )
 
 type App struct {
@@ -135,6 +136,7 @@ func (a *App) buildMenu() {
 		fyne.NewMenuItem("Settings", a.showSettings),
 		fyne.NewMenuItemSeparator(),
 		a.itAccount,
+		&fyne.MenuItem{Label: "Version " + version.Version, Disabled: true},
 	)
 	// Fyne adds "Quit" to the tray menu automatically.
 	a.desk.SetSystemTrayMenu(a.menu)

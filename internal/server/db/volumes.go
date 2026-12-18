@@ -240,6 +240,95 @@ func (s *Store) AvgDeviceLatency(ctx context.Context) *float64 {
 	return &v.Float64
 }
 
+// DeviceMinute is one minute of traffic of one device. Requests and
+// StoredBytes are not tracked per device.
+type DeviceMinute struct {
+	DeviceID int64
+	MinuteMetrics
+}
+
+func (s *Store) InsertDeviceMetrics(ctx context.Context, rows []DeviceMinute) error {
+	for _, m := range rows {
+		_, err := s.DB.ExecContext(ctx, `INSERT INTO device_metrics_minute(ts, device_id, bytes_in, bytes_out, uploads, downloads, avg_latency_ms, files_total)
+			VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE bytes_in=bytes_in+VALUES(bytes_in), bytes_out=bytes_out+VALUES(bytes_out),
+			uploads=uploads+VALUES(uploads), downloads=downloads+VALUES(downloads),
+			avg_latency_ms=VALUES(avg_latency_ms), files_total=VALUES(files_total)`,
+			m.TS.UTC(), m.DeviceID, m.BytesIn, m.BytesOut, m.Uploads, m.Downloads, m.AvgLatencyMS, m.FilesTotal)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeviceMetricsSince returns a device's per-minute metrics after since, oldest first.
+func (s *Store) DeviceMetricsSince(ctx context.Context, deviceID int64, since time.Time) ([]MinuteMetrics, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT ts, bytes_in, bytes_out, uploads, downloads, avg_latency_ms, files_total
+		FROM device_metrics_minute WHERE device_id=? AND ts>=? ORDER BY ts`, deviceID, since.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MinuteMetrics{}
+	for rows.Next() {
+		var m MinuteMetrics
+		var lat sql.NullFloat64
+		if err := rows.Scan(&m.TS, &m.BytesIn, &m.BytesOut, &m.Uploads, &m.Downloads, &lat, &m.FilesTotal); err != nil {
+			return nil, err
+		}
+		if lat.Valid {
+			m.AvgLatencyMS = &lat.Float64
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// userFiles selects the files of the spaces the device's user is a member of.
+const userFiles = `FROM files f JOIN space_members m ON m.space_id=f.space_id
+	JOIN devices d ON d.user_id=m.user_id WHERE d.id=? AND f.deleted=0`
+
+// DeviceFileCounts returns the number of files the user of each device has.
+func (s *Store) DeviceFileCounts(ctx context.Context, ids []int64) (map[int64]int64, error) {
+	out := map[int64]int64{}
+	for _, id := range ids {
+		var n int64
+		if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) `+userFiles+` AND f.is_dir=0`, id).Scan(&n); err != nil {
+			return out, err
+		}
+		out[id] = n
+	}
+	return out, nil
+}
+
+// DeviceTotals is Totals for one device: the files of its user, and the
+// traffic of the device itself.
+func (s *Store) DeviceTotals(ctx context.Context, deviceID int64) (*Totals, error) {
+	t := &Totals{Users: 1, Devices: 1}
+	err := s.DB.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) `+userFiles+` AND f.is_dir=0),
+		(SELECT COUNT(*) `+userFiles+` AND f.is_dir=1),
+		(SELECT COALESCE(SUM(f.size),0) `+userFiles+`),
+		(SELECT COALESCE(SUM(f.cipher_size),0) `+userFiles+`),
+		(SELECT COALESCE(SUM(bytes_in),0) FROM device_metrics_minute WHERE device_id=?),
+		(SELECT COALESCE(SUM(bytes_out),0) FROM device_metrics_minute WHERE device_id=?),
+		(SELECT COALESCE(SUM(uploads),0) FROM device_metrics_minute WHERE device_id=?),
+		(SELECT COALESCE(SUM(downloads),0) FROM device_metrics_minute WHERE device_id=?)`,
+		deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID).
+		Scan(&t.Files, &t.Dirs, &t.StoredPlain, &t.StoredCipher, &t.BytesIn, &t.BytesOut, &t.Uploads, &t.Downloads)
+	return t, err
+}
+
+// DeviceLatency is a device's last measured latency, if it was seen in the last 5 minutes.
+func (s *Store) DeviceLatency(ctx context.Context, deviceID int64) *float64 {
+	var v sql.NullFloat64
+	s.DB.QueryRowContext(ctx, `SELECT latency_ms FROM devices WHERE id=? AND last_seen > NOW(3) - INTERVAL 5 MINUTE`, deviceID).Scan(&v)
+	if !v.Valid {
+		return nil
+	}
+	return &v.Float64
+}
+
 // PersonalSpace returns the id of a user's personal space.
 func (s *Store) PersonalSpace(ctx context.Context, userID int64) (int64, error) {
 	var id int64

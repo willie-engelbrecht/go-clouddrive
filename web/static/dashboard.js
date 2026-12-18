@@ -10,7 +10,10 @@
   };
   const fmtRate = (n) => fmtBytes(n) + "/s";
   const fmtMs = (n) => (n == null ? "–" : n.toFixed(n < 10 ? 1 : 0) + " ms");
-  let range = "1h";
+  // The device filter reloads the page with ?device=&range=; the range buttons keep the URL in step.
+  const params = new URLSearchParams(location.search);
+  const device = params.get("device") || "";
+  let range = ["1h", "24h", "7d", "30d"].includes(params.get("range")) ? params.get("range") : "1h";
   const charts = {};
 
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
@@ -50,12 +53,6 @@
     });
   }
 
-  function table(el, labels, cols) {
-    const rows = labels.map((l, i) => "<tr><td>" + l + "</td>" + cols.map((c) => '<td class="num">' + c.fmt(c.data[i]) + "</td>").join("") + "</tr>");
-    document.getElementById(el).innerHTML = "<table><thead><tr><th>Time</th>" +
-      cols.map((c) => '<th class="num">' + c.label + "</th>").join("") + "</tr></thead><tbody>" + rows.reverse().join("") + "</tbody></table>";
-  }
-
   function set(chart, labels, data) {
     chart.data.labels = labels;
     data.forEach((d, i) => (chart.data.datasets[i].data = d));
@@ -63,7 +60,7 @@
   }
 
   async function load() {
-    const r = await fetch("/admin/api/metrics?range=" + range, { credentials: "same-origin" });
+    const r = await fetch("/admin/api/metrics?range=" + range + "&device=" + encodeURIComponent(device), { credentials: "same-origin" });
     if (!r.ok) return;
     const m = await r.json();
     const labels = m.ts.map((t) => timeLabel(t, m.bucket_seconds));
@@ -71,10 +68,6 @@
     set(charts.lat, labels, [m.latency]);
     set(charts.files, labels, [m.files]);
     set(charts.xfer, labels, [m.uploads, m.downloads]);
-    table("t-bw", labels, [{ label: "In", data: m.in_rate, fmt: fmtRate }, { label: "Out", data: m.out_rate, fmt: fmtRate }]);
-    table("t-lat", labels, [{ label: "Latency", data: m.latency, fmt: fmtMs }]);
-    table("t-files", labels, [{ label: "Files", data: m.files, fmt: (v) => (v == null ? "–" : v) }]);
-    table("t-xfer", labels, [{ label: "Uploads", data: m.uploads, fmt: (v) => v.toFixed(1) }, { label: "Downloads", data: m.downloads, fmt: (v) => v.toFixed(1) }]);
     const live = m.live;
     document.getElementById("live-lat").textContent = fmtMs(live.latency_ms);
     document.getElementById("live-active").textContent = live.active_uploads + live.active_downloads;
@@ -87,12 +80,20 @@
   charts.files = lineChart("c-files", [{ label: "Files", color: "--series-1" }], (v) => (v == null ? "–" : Math.round(v).toLocaleString()), true);
   charts.xfer = lineChart("c-xfer", [{ label: "Uploads", color: "--series-1" }, { label: "Downloads", color: "--series-2" }], perMin);
 
+  function showRange() {
+    document.querySelectorAll("#range button").forEach((x) => x.classList.toggle("on", x.dataset.r === range));
+    document.getElementById("range-field").value = range;
+  }
   document.querySelectorAll("#range button").forEach((b) =>
     b.addEventListener("click", () => {
-      document.querySelectorAll("#range button").forEach((x) => x.classList.toggle("on", x === b));
       range = b.dataset.r;
+      showRange();
+      params.set("range", range);
+      history.replaceState(null, "", "?" + params);
       load();
     }));
+  document.getElementById("device").addEventListener("change", () => document.getElementById("filter").submit());
+  showRange();
   load();
   setInterval(load, 30000);
 })();

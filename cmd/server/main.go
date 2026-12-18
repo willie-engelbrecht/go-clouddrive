@@ -16,6 +16,7 @@ import (
 
 	"go-clouddrive/internal/server"
 	"go-clouddrive/internal/server/config"
+	"go-clouddrive/internal/shared/version"
 )
 
 func main() {
@@ -57,10 +58,10 @@ func main() {
 	}()
 
 	if cfg.TLSCert != "" {
-		slog.Info("Go-CloudDrive server listening (HTTPS)", "addr", cfg.ListenAddr)
+		slog.Info("Go-CloudDrive server listening (HTTPS)", "addr", cfg.ListenAddr, "version", version.Version)
 		err = hs.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 	} else {
-		slog.Warn("TLS_CERT not set: serving plain HTTP, use only for local testing", "addr", cfg.ListenAddr)
+		slog.Warn("TLS_CERT not set: serving plain HTTP, use only for local testing", "addr", cfg.ListenAddr, "version", version.Version)
 		err = hs.ListenAndServe()
 	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {

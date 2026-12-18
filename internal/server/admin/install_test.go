@@ -8,11 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInstallEndpoints(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "gocd.exe"), []byte("fake exe"), 0o644)
+	os.WriteFile(filepath.Join(dir, "go-clouddrive-17-12-26.03.exe"), []byte("old exe"), 0o644)
+	os.Chtimes(filepath.Join(dir, "go-clouddrive-17-12-26.03.exe"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
+	os.WriteFile(filepath.Join(dir, "go-clouddrive-18-12-26.01.exe"), []byte("fake exe"), 0o644)
+	os.WriteFile(filepath.Join(dir, "go-clouddrive-18-12-26.01.x86_64.rpm"), []byte("fake rpm"), 0o644)
 	os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("no"), 0o644)
 	in := Install{ClientsDir: dir, Pin: "AAAA+/BB="}
 	mux := http.NewServeMux()
@@ -31,22 +35,26 @@ func TestInstallEndpoints(t *testing.T) {
 	}
 	pin := "-k --pinnedpubkey sha256//AAAA+/BB="
 	if code, b := get("/install.sh"); code != 200 || !strings.Contains(b, "BASE='"+hs.URL+"'") ||
-		!strings.Contains(b, "curl -fsSL "+pin+` -o "$tmp/go-clouddrive.x86_64.rpm" "$BASE/downloads/go-clouddrive.x86_64.rpm"`) {
+		!strings.Contains(b, "curl -fsSL "+pin+` -o "$tmp/go-clouddrive-18-12-26.01.x86_64.rpm" "$BASE/downloads/go-clouddrive-18-12-26.01.x86_64.rpm"`) {
 		t.Errorf("install.sh: %d\n%s", code, b)
 	}
 	if code, b := get("/install.ps1"); code != 200 || !strings.Contains(b, "$base = '"+hs.URL+"'") ||
-		!strings.Contains(b, "curl.exe -fsSL "+pin+` -o "$exe.new" "$base/downloads/gocd.exe"`) {
+		!strings.Contains(b, "curl.exe -fsSL "+pin+` -o "$exe.new" "$base/downloads/go-clouddrive-18-12-26.01.exe"`) {
 		t.Errorf("install.ps1: %d\n%s", code, b)
 	}
 	// Without PUBLIC_URL the client is pointed at the address the script came from.
 	if _, b := get("/install.ps1"); !strings.Contains(b, "-ArgumentList '--server', '"+hs.URL+"'") {
 		t.Errorf("install.ps1 does not pass the server URL:\n%s", b)
 	}
-	if code, b := get("/downloads/gocd.exe"); code != 200 || b != "fake exe" {
+	if code, b := get("/downloads/go-clouddrive-18-12-26.01.exe"); code != 200 || b != "fake exe" {
 		t.Errorf("download: %d %q", code, b)
 	}
-	// Missing installer, files that are not installers, path tricks: 404.
-	for _, p := range []string{"/downloads/go-clouddrive.x86_64.rpm", "/downloads/secret.txt", "/downloads/..%2fsecret.txt"} {
+	if code, b := get("/downloads/go-clouddrive-18-12-26.01.x86_64.rpm"); code != 200 || b != "fake rpm" {
+		t.Errorf("download rpm: %d %q", code, b)
+	}
+	// Older builds, old names, files that are not installers, path tricks: 404.
+	for _, p := range []string{"/downloads/go-clouddrive-17-12-26.03.exe", "/downloads/gocd.exe",
+		"/downloads/secret.txt", "/downloads/..%2fsecret.txt"} {
 		if code, _ := get(p); code != 404 {
 			t.Errorf("%s: status %d, want 404", p, code)
 		}

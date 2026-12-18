@@ -100,6 +100,11 @@ func ClientIP(r *http.Request) string {
 	return host
 }
 
+// clientVersion is the build the client reports; "" for clients that predate it.
+func clientVersion(r *http.Request) string {
+	return trunc(r.Header.Get(proto.HeaderVersion), 32)
+}
+
 func bearer(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	if t, ok := strings.CutPrefix(h, "Bearer "); ok {
@@ -175,7 +180,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "device"
 	}
-	devID, err := a.Store.CreateDevice(r.Context(), u.ID, trunc(name, 100), trunc(req.OS, 32), ClientIP(r))
+	devID, err := a.Store.CreateDevice(r.Context(), u.ID, trunc(name, 100), trunc(req.OS, 32), ClientIP(r), clientVersion(r))
 	if err != nil {
 		writeDBErr(w, err)
 		return
@@ -252,7 +257,7 @@ func (a *API) changes(w http.ResponseWriter, r *http.Request) {
 		writeDBErr(w, err)
 		return
 	}
-	a.Store.TouchDevice(r.Context(), session(r).DeviceID, ClientIP(r))
+	a.Store.TouchDevice(r.Context(), session(r).DeviceID, ClientIP(r), clientVersion(r))
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -296,8 +301,7 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	a.Metrics.ActiveUp.Add(1)
-	defer a.Metrics.ActiveUp.Add(-1)
+	defer a.Metrics.Active(s.DeviceID, true)()
 
 	rec := func(ok bool, n int64, msg string) {
 		a.Store.RecordTransfer(context.WithoutCancel(r.Context()), db.Transfer{UserID: s.UserID,
@@ -315,7 +319,7 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 		writeDBErr(w, err)
 		return
 	}
-	blob, err := a.Storage.Receive(vol, a.Metrics.CountReader(r.Body), cipherSize, sha)
+	blob, err := a.Storage.Receive(vol, a.Metrics.CountReader(s.DeviceID, r.Body), cipherSize, sha)
 	if err != nil {
 		rec(false, 0, err.Error())
 		if errors.Is(err, storage.ErrHashMismatch) {
@@ -337,7 +341,7 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 		writeDBErr(w, err)
 		return
 	}
-	a.Metrics.UploadDone()
+	a.Metrics.UploadDone(s.DeviceID)
 	rec(true, cipherSize, "")
 	a.Hub.Notify(sp.ID, seq)
 	writeJSON(w, http.StatusOK, entry)
@@ -371,21 +375,20 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	a.Metrics.ActiveDown.Add(1)
-	defer a.Metrics.ActiveDown.Add(-1)
+	defer a.Metrics.Active(s.DeviceID, false)()
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(f.CipherSize, 10))
 	w.Header().Set(proto.HeaderCipherSHA256, f.CipherSHA256)
 	w.Header().Set(proto.HeaderContentMAC, f.ContentMAC)
-	n, err := io.Copy(a.Metrics.CountWriter(w), file)
+	n, err := io.Copy(a.Metrics.CountWriter(s.DeviceID, w), file)
 	ok := err == nil && n == f.CipherSize
 	msg := ""
 	if err != nil {
 		msg = err.Error()
 	}
 	if ok {
-		a.Metrics.DownloadDone()
+		a.Metrics.DownloadDone(s.DeviceID)
 	}
 	a.Store.RecordTransfer(context.WithoutCancel(r.Context()), db.Transfer{UserID: s.UserID,
 		DeviceID: sql.NullInt64{Int64: s.DeviceID, Valid: true}, Direction: "down", Path: f.Path, Bytes: n,
@@ -475,7 +478,7 @@ func (a *API) ws(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan proto.Event, 16)
 	a.Hub.Subscribe(ids, ch)
 	defer a.Hub.Unsubscribe(ch)
-	a.Store.TouchDevice(ctx, s.DeviceID, ClientIP(r))
+	a.Store.TouchDevice(ctx, s.DeviceID, ClientIP(r), clientVersion(r))
 
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
@@ -500,7 +503,7 @@ func (a *API) ws(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			rtt := time.Since(t0)
-			a.Metrics.Latency(rtt)
+			a.Metrics.Latency(s.DeviceID, rtt)
 			a.Store.SetDeviceLatency(ctx, s.DeviceID, float64(rtt.Microseconds())/1000)
 		}
 	}

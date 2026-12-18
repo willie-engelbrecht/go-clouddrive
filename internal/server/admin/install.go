@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,11 +23,35 @@ import (
 // deploy/build-clients.sh). The downloads and install scripts are public: a
 // new computer fetches them with curl before it has an account.
 
-type clientFile struct{ Name, Label string }
+// An installer's file name carries the build version:
+// go-clouddrive-dd-mm-yy.nn.exe and go-clouddrive-dd-mm-yy.nn.x86_64.rpm.
+type clientFile struct{ Prefix, Suffix, Label string }
 
-var clientFiles = []clientFile{
-	{"gocd.exe", "Windows (64-bit)"},
-	{"go-clouddrive.x86_64.rpm", "Fedora / RHEL (x86_64)"},
+var (
+	winFile = clientFile{"go-clouddrive-", ".exe", "Windows (64-bit)"}
+	rpmFile = clientFile{"go-clouddrive-", ".x86_64.rpm", "Fedora / RHEL (x86_64)"}
+
+	clientFiles = []clientFile{winFile, rpmFile}
+)
+
+// current returns the newest installer of kind f in ClientsDir, or "" if there is none.
+func (in Install) current(f clientFile) (string, fs.FileInfo) {
+	if in.ClientsDir == "" {
+		return "", nil
+	}
+	ents, _ := os.ReadDir(in.ClientsDir)
+	var name string
+	var info fs.FileInfo
+	for _, e := range ents {
+		n := e.Name()
+		if !e.Type().IsRegular() || !strings.HasPrefix(n, f.Prefix) || !strings.HasSuffix(n, f.Suffix) {
+			continue
+		}
+		if st, err := e.Info(); err == nil && (info == nil || st.ModTime().After(info.ModTime())) {
+			name, info = n, st
+		}
+	}
+	return name, info
 }
 
 // Install describes where the installers are and how curl can trust the server.
@@ -70,7 +95,7 @@ func (in Install) Register(mux *http.ServeMux) {
 func (in Install) download(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	for _, f := range clientFiles {
-		if f.Name == name && in.ClientsDir != "" {
+		if cur, _ := in.current(f); cur != "" && cur == name {
 			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 			http.ServeFile(w, r, filepath.Join(in.ClientsDir, name))
 			return
@@ -111,7 +136,9 @@ func (in Install) script(t *template.Template) http.HandlerFunc {
 		if server == "" {
 			server = base
 		}
-		t.Execute(w, map[string]string{"Base": base, "Server": server, "CurlTLS": in.curlTLS()})
+		exe, _ := in.current(winFile)
+		rpm, _ := in.current(rpmFile)
+		t.Execute(w, map[string]string{"Base": base, "Server": server, "CurlTLS": in.curlTLS(), "Exe": exe, "RPM": rpm})
 	}
 }
 
@@ -126,11 +153,11 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 echo "Downloading Go-CloudDrive from $BASE ..."
-curl -fsSL {{.CurlTLS}} -o "$tmp/go-clouddrive.x86_64.rpm" "$BASE/downloads/go-clouddrive.x86_64.rpm"
+curl -fsSL {{.CurlTLS}} -o "$tmp/{{.RPM}}" "$BASE/downloads/{{.RPM}}"
 chmod 755 "$tmp"
 SUDO=sudo
 [ "$(id -u)" -eq 0 ] && SUDO=
-$SUDO dnf install -y "$tmp/go-clouddrive.x86_64.rpm"
+$SUDO dnf install -y "$tmp/{{.RPM}}"
 echo
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   nohup gocd --server '{{.Server}}' >/dev/null 2>&1 &
@@ -142,13 +169,14 @@ echo "with the username and token from your administrator (server: {{.Server}}).
 `))
 
 var installPs1 = template.Must(template.New("ps1").Parse(`# Go-CloudDrive client installer for Windows. Installs for the current user; no admin rights needed.
+# The download {{.Exe}} is installed as gocd.exe, so autostart and the Start menu entry survive updates.
 $ErrorActionPreference = 'Stop'
 $base = '{{.Base}}'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\GoCloudDrive'
 $exe = Join-Path $dir 'gocd.exe'
 New-Item -ItemType Directory -Force $dir | Out-Null
 Write-Host "Downloading Go-CloudDrive from $base ..."
-curl.exe -fsSL {{.CurlTLS}} -o "$exe.new" "$base/downloads/gocd.exe"
+curl.exe -fsSL {{.CurlTLS}} -o "$exe.new" "$base/downloads/{{.Exe}}"
 if ($LASTEXITCODE -ne 0) { throw "download failed (curl exit code $LASTEXITCODE)" }
 # Replace a running copy (an update).
 Get-Process gocd -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
@@ -165,6 +193,7 @@ Write-Host "Sign in with the username and token from your administrator (server:
 
 type fileView struct {
 	clientFile
+	Name     string
 	Size     int64
 	Modified time.Time
 	Missing  bool
@@ -180,10 +209,10 @@ func (a *Admin) installPage(w http.ResponseWriter, r *http.Request) {
 	missing := false
 	for _, f := range clientFiles {
 		v := fileView{clientFile: f}
-		if st, err := os.Stat(filepath.Join(in.ClientsDir, f.Name)); err == nil && in.ClientsDir != "" {
-			v.Size, v.Modified = st.Size(), st.ModTime()
+		if name, st := in.current(f); st != nil {
+			v.Name, v.Size, v.Modified = name, st.Size(), st.ModTime()
 		} else {
-			v.Missing, missing = true, true
+			v.Name, v.Missing, missing = f.Prefix+"dd-mm-yy.nn"+f.Suffix, true, true
 		}
 		files = append(files, v)
 	}

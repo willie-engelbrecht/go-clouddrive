@@ -450,3 +450,103 @@ func TestAdminUI(t *testing.T) {
 	}
 
 }
+
+// adminClient signs in to the admin UI.
+func adminClient(t *testing.T, hs *httptest.Server) *http.Client {
+	t.Helper()
+	jar, _ := cookiejar.New(nil)
+	hc := &http.Client{Jar: jar}
+	resp, err := hc.PostForm(hs.URL+"/admin/login", url.Values{"username": {"admin"}, "password": {"adminpass123"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return hc
+}
+
+func getBody(t *testing.T, hc *http.Client, u string) string {
+	t.Helper()
+	resp, err := hc.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		t.Fatalf("%s: status %d: %s", u, resp.StatusCode, b)
+	}
+	return string(b)
+}
+
+func TestDeviceVersionAndDashboardFilter(t *testing.T) {
+	srv, hs := newTestServer(t)
+	ctx := context.Background()
+
+	// Two devices: "erin" uploads, "frank" only signs in.
+	signIn := func(username, device, version string) (*client, int64) {
+		u, err := srv.Store.CreateUser(ctx, username, "user", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok, _ := srv.Store.CreateToken(ctx, u.ID, "test")
+		c := &client{t: t, base: hs.URL + proto.APIPrefix, key: gcrypto.NewKey()}
+		b, _ := json.Marshal(proto.LoginRequest{Username: username, Token: tok, DeviceName: device, OS: "test"})
+		lr := decode[proto.LoginResponse](t, c.do("POST", "/login", bytes.NewReader(b), map[string]string{proto.HeaderVersion: version}), 200)
+		c.session, c.space = lr.Session, lr.Spaces[0].ID
+		return c, lr.DeviceID
+	}
+	erin, erinDev := signIn("erin", "erin-laptop", "17-12-26.01")
+	_, frankDev := signIn("frank", "frank-pc", "18-12-26.02")
+	erin.upload("a.txt", 0, []byte("hello from erin"), 200)
+	erin.upload("b.txt", 0, []byte("second file"), 200)
+
+	// A newer client on the same device reports its version on the next sync.
+	resp := erin.do("GET", fmt.Sprintf("/spaces/%d/changes?since=0", erin.space), nil, map[string]string{proto.HeaderVersion: "18-12-26.03"})
+	resp.Body.Close()
+
+	// Flush this minute's counters (a cancelled context flushes once and returns).
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	srv.Metrics.Run(cctx, srv.Store)
+
+	hc := adminClient(t, hs)
+	if b := getBody(t, hc, hs.URL+"/admin/devices"); !strings.Contains(b, "18-12-26.03") || !strings.Contains(b, "18-12-26.02") {
+		t.Errorf("devices page does not show the client versions:\n%s", b)
+	}
+	if b := getBody(t, hc, hs.URL+"/admin/"); strings.Contains(b, "Show data table") || !strings.Contains(b, "All devices") {
+		t.Errorf("dashboard: data tables still there or no device filter")
+	}
+	if b := getBody(t, hc, fmt.Sprintf("%s/admin/?device=%d", hs.URL, erinDev)); !strings.Contains(b, `<div class="v">erin-laptop</div>`) ||
+		!strings.Contains(b, `<div class="v">2</div>`) {
+		t.Errorf("dashboard for erin-laptop does not show the device and its 2 files:\n%s", b)
+	}
+
+	type series struct {
+		InRate  []float64 `json:"in_rate"`
+		Uploads []float64 `json:"uploads"`
+		Files   []*int64  `json:"files"`
+	}
+	metricsFor := func(dev int64) (in, uploads float64, files int64) {
+		var s series
+		if err := json.Unmarshal([]byte(getBody(t, hc, fmt.Sprintf("%s/admin/api/metrics?range=1h&device=%d", hs.URL, dev))), &s); err != nil {
+			t.Fatal(err)
+		}
+		for i := range s.InRate {
+			in += s.InRate[i]
+			uploads += s.Uploads[i]
+			if s.Files[i] != nil {
+				files = *s.Files[i]
+			}
+		}
+		return
+	}
+	if in, up, files := metricsFor(erinDev); in == 0 || up != 2 || files != 2 {
+		t.Errorf("erin-laptop metrics: in %v, uploads %v, files %v; want traffic, 2 uploads, 2 files", in, up, files)
+	}
+	if in, up, _ := metricsFor(frankDev); in != 0 || up != 0 {
+		t.Errorf("frank-pc metrics: in %v, uploads %v; want none", in, up)
+	}
+	if in, up, _ := metricsFor(0); in == 0 || up != 2 {
+		t.Errorf("all-devices metrics: in %v, uploads %v", in, up)
+	}
+}

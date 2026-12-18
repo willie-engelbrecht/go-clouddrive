@@ -257,10 +257,11 @@ type Device struct {
 	LastIP    sql.NullString
 	LatencyMS sql.NullFloat64
 	Revoked   bool
+	Version   string // client build, "" before clients reported it
 }
 
-func (s *Store) CreateDevice(ctx context.Context, userID int64, name, os, ip string) (int64, error) {
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO devices(user_id, name, os, last_seen, last_ip) VALUES (?,?,?,NOW(3),?)`, userID, name, os, ip)
+func (s *Store) CreateDevice(ctx context.Context, userID int64, name, os, ip, version string) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO devices(user_id, name, os, last_seen, last_ip, client_version) VALUES (?,?,?,NOW(3),?,?)`, userID, name, os, ip, version)
 	if err != nil {
 		return 0, err
 	}
@@ -268,7 +269,7 @@ func (s *Store) CreateDevice(ctx context.Context, userID int64, name, os, ip str
 }
 
 func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT d.id, d.user_id, u.username, d.name, d.os, d.created_at, d.last_seen, d.last_ip, d.latency_ms, d.revoked
+	rows, err := s.DB.QueryContext(ctx, `SELECT d.id, d.user_id, u.username, d.name, d.os, d.created_at, d.last_seen, d.last_ip, d.latency_ms, d.revoked, d.client_version
 		FROM devices d JOIN users u ON u.id=d.user_id ORDER BY d.revoked, d.last_seen DESC`)
 	if err != nil {
 		return nil, err
@@ -277,7 +278,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
 	var out []Device
 	for rows.Next() {
 		var d Device
-		if err := rows.Scan(&d.ID, &d.UserID, &d.Username, &d.Name, &d.OS, &d.CreatedAt, &d.LastSeen, &d.LastIP, &d.LatencyMS, &d.Revoked); err != nil {
+		if err := rows.Scan(&d.ID, &d.UserID, &d.Username, &d.Name, &d.OS, &d.CreatedAt, &d.LastSeen, &d.LastIP, &d.LatencyMS, &d.Revoked, &d.Version); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -295,8 +296,8 @@ func (s *Store) RevokeDevice(ctx context.Context, id int64) error {
 	})
 }
 
-func (s *Store) TouchDevice(ctx context.Context, id int64, ip string) {
-	s.DB.ExecContext(ctx, `UPDATE devices SET last_seen=NOW(3), last_ip=? WHERE id=?`, ip, id)
+func (s *Store) TouchDevice(ctx context.Context, id int64, ip, version string) {
+	s.DB.ExecContext(ctx, `UPDATE devices SET last_seen=NOW(3), last_ip=?, client_version=? WHERE id=?`, ip, version, id)
 }
 
 func (s *Store) SetDeviceLatency(ctx context.Context, id int64, ms float64) {

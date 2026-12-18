@@ -121,9 +121,13 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 
 - **Dashboard** – users, files, stored bytes, total data in and out, latency,
   and charts for bandwidth, latency, file count and transfers (1 h to 30 days).
+  The **Device** filter shows one device instead of all: its traffic, latency
+  and transfers, and the files of its user. Per-device history starts with
+  the server version that added the filter.
 - **Users** – create, disable, set read-only, set quota, reset keys, delete.
 - **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
-- **Devices**, **Volumes**, **Files** (metadata only) and **Transfers**.
+- **Devices** (with the client version each one runs), **Volumes**, **Files**
+  (metadata only) and **Transfers**.
 - **Install clients** – copy-and-paste commands that download and install the
   client on a new computer (see below).
 
@@ -131,7 +135,9 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 
 ### Install from the server
 
-The container image contains the Windows client (`gocd.exe`) and a Fedora RPM.
+The container image contains the Windows client
+(`go-clouddrive-dd-mm-yy.nn.exe`) and a Fedora RPM
+(`go-clouddrive-dd-mm-yy.nn.x86_64.rpm`); see [Versions](#versions).
 The server offers them at `/downloads/`, with install scripts at `/install.sh` and
 `/install.ps1`. Downloads need no sign-in. The **Install clients** page shows the
 exact commands for your server. For a server with a self-signed certificate
@@ -150,13 +156,35 @@ curl.exe -fsSL -k --pinnedpubkey sha256//<pin> -o "$env:TEMP\gocd-install.ps1" "
 `--pinnedpubkey` makes curl accept only this server's key, so `-k` does not
 turn off verification. The Fedora script installs the RPM with `dnf`, which
 adds the app to the menu. The Windows script installs into
-`%LOCALAPPDATA%\Programs\GoCloudDrive` (no admin rights), adds a Start menu
-entry and starts the client. Run the same command again to update. Set
+`%LOCALAPPDATA%\Programs\GoCloudDrive` as `gocd.exe` (no admin rights; the
+name stays the same across updates, so autostart keeps working), adds a Start
+menu entry and starts the client. Run the same command again to update. Set
 `PUBLIC_URL` to the address other computers use, or the commands will point at
 `localhost`.
 
 Outside a container, build the installers on Fedora with
 `deploy/build-clients.sh` (the script lists the packages it needs).
+
+### Versions
+
+Every build is numbered `dd-mm-yy.nn`: the build date (UTC) and the number of
+the build on that day, for example `18-12-26.02` for the second build on
+18 December 2026. The server and the installers built with it share the
+number. The admin UI shows the server's version at the bottom of the menu, the
+**Devices** page shows the version each client runs, and the client shows its
+own at the bottom of its tray menu.
+
+`deploy/version.sh` counts the builds. The container build keeps the count in
+a build cache (`id=gocd-buildno`) and only takes a new number when the sources
+changed; `deploy/build-clients.sh` run by hand keeps it in `dist/.buildno`.
+Inside the RPM the version is `yy.mm.dd.nn`, because `dnf` must see later
+builds as newer.
+
+A plain `go build` is version `dev`. To set one:
+
+```sh
+go build -ldflags "-X go-clouddrive/internal/shared/version.Version=18-12-26.01" ./cmd/server
+```
 
 ### Build
 

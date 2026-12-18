@@ -1,11 +1,24 @@
 {{define "content"}}
+{{$dev := .Data.Device}}
+<form method="get" action="/admin/" class="row filter" id="filter">
+  <label>Device<select name="device" id="device">
+    <option value="">All devices</option>
+    {{range .Data.Devices}}<option value="{{.ID}}" {{if and $dev (eq .ID $dev.ID)}}selected{{end}}>{{.Name}} ({{.Username}}){{if .Revoked}} – revoked{{end}}</option>{{end}}
+  </select></label>
+  <input type="hidden" name="range" id="range-field">
+</form>
 <div class="tiles" id="tiles">
+  {{if $dev}}
+  <div class="tile"><div class="k">Device</div><div class="v">{{$dev.Name}}</div><div class="s">{{$dev.Username}} · {{$dev.OS}} · {{or $dev.Version "version unknown"}}</div></div>
+  <div class="tile"><div class="k">Files</div><div class="v">{{.Data.Totals.Files}}</div><div class="s">{{.Data.Totals.Dirs}} folders of {{$dev.Username}}</div></div>
+  {{else}}
   <div class="tile"><div class="k">Users</div><div class="v">{{.Data.Totals.Users}}</div><div class="s">{{.Data.Totals.Devices}} active devices</div></div>
   <div class="tile"><div class="k">Files</div><div class="v">{{.Data.Totals.Files}}</div><div class="s">{{.Data.Totals.Dirs}} folders</div></div>
+  {{end}}
   <div class="tile"><div class="k">Stored</div><div class="v">{{bytes .Data.Totals.StoredCipher}}</div><div class="s">encrypted, {{bytes .Data.Totals.StoredPlain}} of user data</div></div>
   <div class="tile"><div class="k">Data in</div><div class="v">{{bytes .Data.Totals.BytesIn}}</div><div class="s">{{.Data.Totals.Uploads}} uploads</div></div>
   <div class="tile"><div class="k">Data out</div><div class="v">{{bytes .Data.Totals.BytesOut}}</div><div class="s">{{.Data.Totals.Downloads}} downloads</div></div>
-  <div class="tile"><div class="k">Latency</div><div class="v" id="live-lat">–</div><div class="s">avg. client round trip</div></div>
+  <div class="tile"><div class="k">Latency</div><div class="v" id="live-lat">–</div><div class="s">{{if $dev}}round trip to this device{{else}}avg. client round trip{{end}}</div></div>
   <div class="tile"><div class="k">Active transfers</div><div class="v" id="live-active">–</div><div class="s" id="live-active-s">&nbsp;</div></div>
 </div>
 
@@ -20,22 +33,18 @@
     <div>
       <h2>Bandwidth (average per minute)</h2>
       <div class="chart"><canvas id="c-bw" aria-label="Bandwidth in and out over time" role="img"></canvas></div>
-      <details><summary>Show data table</summary><div id="t-bw"></div></details>
     </div>
     <div>
       <h2>Client latency</h2>
       <div class="chart"><canvas id="c-lat" aria-label="Average client latency over time" role="img"></canvas></div>
-      <details><summary>Show data table</summary><div id="t-lat"></div></details>
     </div>
     <div>
-      <h2>Files stored</h2>
+      <h2>Files stored{{if $dev}} ({{$dev.Username}}){{end}}</h2>
       <div class="chart"><canvas id="c-files" aria-label="Number of files stored over time" role="img"></canvas></div>
-      <details><summary>Show data table</summary><div id="t-files"></div></details>
     </div>
     <div>
       <h2>Transfers per minute</h2>
       <div class="chart"><canvas id="c-xfer" aria-label="Uploads and downloads per minute" role="img"></canvas></div>
-      <details><summary>Show data table</summary><div id="t-xfer"></div></details>
     </div>
   </div>
 </div>

@@ -7,7 +7,12 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocd-server ./cmd/server
+# Build number: dd-mm-yy.nn, counted per day in a build cache that outlives
+# images. This step reruns only when the sources changed.
+RUN --mount=type=cache,id=gocd-buildno,target=/var/cache/gocd-buildno \
+    mkdir -p /out && sh deploy/version.sh /var/cache/gocd-buildno > /out/VERSION && cat /out/VERSION
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X go-clouddrive/internal/shared/version.Version=$(cat /out/VERSION)" \
+    -o /out/gocd-server ./cmd/server
 
 # Client installers served at /downloads/ (Windows exe and Fedora RPM).
 # Built on Fedora so the RPM matches Fedora's libraries.
@@ -20,8 +25,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/root/go/pkg/mod go mod download
 COPY . .
+COPY --from=build /out/VERSION /out/VERSION
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    bash deploy/build-clients.sh /out/clients
+    GOCD_VERSION=$(cat /out/VERSION) bash deploy/build-clients.sh /out/clients
 
 FROM docker.io/library/debian:latest
 RUN apt-get update \
