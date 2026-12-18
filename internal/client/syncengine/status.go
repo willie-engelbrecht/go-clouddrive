@@ -65,7 +65,7 @@ func (e *Engine) markDir(sp *space, rel string) bool {
 			return false
 		}
 		child := path.Join(rel, d.Name())
-		if ignored(child) || d.Type()&fs.ModeSymlink != 0 || (!d.IsDir() && !isFile(d.Type())) {
+		if sp.skip(child) || d.Type()&fs.ModeSymlink != 0 || (!d.IsDir() && !isFile(d.Type())) {
 			continue
 		}
 		idx, known := e.st.Get(sp.id, child)

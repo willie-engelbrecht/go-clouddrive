@@ -6,6 +6,10 @@
 //	master key --wraps--> space key (one per space, wrapped per member)
 //	space key  --wraps--> file key (random per uploaded file version)
 //
+// The master key is also wrapped by the recovery key, and it wraps the
+// user's X25519 private key. A space key shared with another user is sealed
+// to that user's public key instead of wrapped by their master key.
+//
 // The server only ever stores wrapped keys, so it cannot decrypt anything.
 package gcrypto
 

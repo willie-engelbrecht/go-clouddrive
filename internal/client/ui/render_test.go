@@ -66,6 +66,10 @@ func TestRenderWindows(t *testing.T) {
 	a.showHistory()
 	a.showSettings()
 	a.showLogin()
+	c.Cfg.Excluded = []string{"Photos", "Videos"}
+	a.showChooseFolders()
+	a.showSharing()
+	a.showRestore()
 
 	// Windows only refresh while visible: reopening one after closing it must
 	// mark it visible again (it stayed frozen before).

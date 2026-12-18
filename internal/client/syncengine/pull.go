@@ -24,12 +24,19 @@ import (
 // skipped instead of blocking the change cursor.
 type errLocal struct{ error }
 
+// errLocalRoot stops pulling into a folder that is missing.
+var errLocalRoot = errors.New("the local folder is missing")
+
 // pull makes the local path match a server entry.
 func (e *Engine) pull(o *op) error {
 	sp, en := o.sp, o.entry
 	rel := en.Path
-	if ignored(rel) {
+	if sp.skip(rel) {
 		return nil
+	}
+	if !sp.rootExists() {
+		e.requestPull(sp)
+		return errLocalRoot
 	}
 	idx, known := e.st.Get(sp.id, rel)
 	if known && idx.Version >= en.Version {

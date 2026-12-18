@@ -70,9 +70,11 @@ func (s *Store) UsedBytes(ctx context.Context, userID int64) (int64, error) {
 // they are a member of, every space key version they hold.
 func (s *Store) GetKeys(ctx context.Context, userID int64) (*proto.Keys, error) {
 	k := &proto.Keys{SpaceKeys: map[int64][]byte{}, SpaceKeyVersions: map[int64]map[int64][]byte{},
-		CurrentVersions: map[int64]int64{}, OldFiles: map[int64]int64{}}
-	if err := s.DB.QueryRowContext(ctx, `SELECT key_salt, wrapped_master_key, key_epoch, key_change_requested FROM users WHERE id=?`, userID).
-		Scan(&k.Salt, &k.WrappedMasterKey, &k.Epoch, &k.ChangeRequested); err != nil {
+		SealedSpaceKeys: map[int64]map[int64][]byte{}, CurrentVersions: map[int64]int64{}, OldFiles: map[int64]int64{}}
+	if err := s.DB.QueryRowContext(ctx, `SELECT key_salt, wrapped_master_key, key_epoch, key_change_requested,
+		recovery_salt, recovery_wrapped_master_key, public_key, wrapped_private_key FROM users WHERE id=?`, userID).
+		Scan(&k.Salt, &k.WrappedMasterKey, &k.Epoch, &k.ChangeRequested, &k.RecoverySalt, &k.RecoveryWrappedMasterKey,
+			&k.PublicKey, &k.WrappedPrivateKey); err != nil {
 		return nil, err
 	}
 	err := s.eachRow(ctx, func(sid, cur, old int64) {
@@ -85,7 +87,7 @@ func (s *Store) GetKeys(ctx context.Context, userID int64) (*proto.Keys, error) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT space_id, version, wrapped_key FROM space_keys WHERE user_id=?`, userID)
+	rows, err := s.DB.QueryContext(ctx, `SELECT space_id, version, wrapped_key, sealed FROM space_keys WHERE user_id=?`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -93,8 +95,16 @@ func (s *Store) GetKeys(ctx context.Context, userID int64) (*proto.Keys, error) 
 	for rows.Next() {
 		var sid, v int64
 		var key []byte
-		if err := rows.Scan(&sid, &v, &key); err != nil {
+		var sealed bool
+		if err := rows.Scan(&sid, &v, &key, &sealed); err != nil {
 			return nil, err
+		}
+		if sealed {
+			if k.SealedSpaceKeys[sid] == nil {
+				k.SealedSpaceKeys[sid] = map[int64][]byte{}
+			}
+			k.SealedSpaceKeys[sid][v] = key
+			continue
 		}
 		if k.SpaceKeyVersions[sid] == nil {
 			k.SpaceKeyVersions[sid] = map[int64][]byte{}
@@ -150,6 +160,19 @@ func (s *Store) SetKeys(ctx context.Context, userID int64, k *proto.Keys) error 
 		} else if cur == nil {
 			return errors.New("master key required")
 		}
+		if len(k.RecoverySalt) > 0 && len(k.RecoveryWrappedMasterKey) > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE users SET recovery_salt=?, recovery_wrapped_master_key=? WHERE id=?`,
+				k.RecoverySalt, k.RecoveryWrappedMasterKey, userID); err != nil {
+				return err
+			}
+		}
+		if len(k.PublicKey) > 0 && len(k.WrappedPrivateKey) > 0 {
+			// Set once: others may already have sealed keys to it.
+			if _, err := tx.ExecContext(ctx, `UPDATE users SET public_key=?, wrapped_private_key=? WHERE id=? AND public_key IS NULL`,
+				k.PublicKey, k.WrappedPrivateKey, userID); err != nil {
+				return err
+			}
+		}
 		for sid, key := range k.SpaceKeys {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO space_keys(space_id, user_id, version, wrapped_key)
 				SELECT m.space_id, m.user_id, sp.key_version, ? FROM space_members m JOIN spaces sp ON sp.id=m.space_id
@@ -168,7 +191,7 @@ var ErrBadKeyChange = errors.New("key change must keep every key version in use"
 // ChangeKeys replaces a user's passphrase-wrapped master key and rewrapped
 // space keys in one step. It fails with ErrConflict when another change
 // happened since kc.Epoch. Each space must keep every key version live files
-// use; its owner may start version current+1 to re-encrypt it. Versions no
+// and kept versions use; its owner may start version current+1 to re-encrypt it. Versions no
 // file uses any more are dropped.
 func (s *Store) ChangeKeys(ctx context.Context, userID int64, kc *proto.KeyChange) error {
 	if len(kc.Salt) == 0 || len(kc.WrappedMasterKey) == 0 {
@@ -177,12 +200,16 @@ func (s *Store) ChangeKeys(ctx context.Context, userID int64, kc *proto.KeyChang
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		var epoch int64
 		var master []byte
-		if err := tx.QueryRowContext(ctx, `SELECT key_epoch, wrapped_master_key FROM users WHERE id=? FOR UPDATE`, userID).
-			Scan(&epoch, &master); err != nil {
+		var hasPair bool
+		if err := tx.QueryRowContext(ctx, `SELECT key_epoch, wrapped_master_key, public_key IS NOT NULL FROM users WHERE id=? FOR UPDATE`, userID).
+			Scan(&epoch, &master, &hasPair); err != nil {
 			return err
 		}
 		if master == nil || epoch != kc.Epoch {
 			return ErrConflict
+		}
+		if hasPair && len(kc.WrappedPrivateKey) == 0 {
+			return ErrBadKeyChange // the private key would be lost
 		}
 		type member struct {
 			sid, cur int64
@@ -216,7 +243,8 @@ func (s *Store) ChangeKeys(ctx context.Context, userID int64, kc *proto.KeyChang
 			}
 			keys := kc.SpaceKeys[m.sid]
 			need := map[int64]bool{next: true}
-			used, err := tx.QueryContext(ctx, `SELECT DISTINCT key_version FROM files WHERE space_id=? AND deleted=0 AND is_dir=0`, m.sid)
+			used, err := tx.QueryContext(ctx, `SELECT DISTINCT key_version FROM files WHERE space_id=? AND deleted=0 AND is_dir=0
+				UNION SELECT DISTINCT key_version FROM file_versions WHERE space_id=?`, m.sid, m.sid)
 			if err != nil {
 				return err
 			}
@@ -252,10 +280,22 @@ func (s *Store) ChangeKeys(ctx context.Context, userID int64, kc *proto.KeyChang
 				}
 			}
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET wrapped_private_key=? WHERE id=? AND public_key IS NOT NULL`,
+			kc.WrappedPrivateKey, userID); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE users SET key_salt=?, wrapped_master_key=?, key_epoch=key_epoch+1,
-			key_change_requested='' WHERE id=?`, kc.Salt, kc.WrappedMasterKey, userID)
+			key_change_requested='', recovery_salt=?, recovery_wrapped_master_key=? WHERE id=?`,
+			kc.Salt, kc.WrappedMasterKey, nilIfEmpty(kc.RecoverySalt), nilIfEmpty(kc.RecoveryWrappedMasterKey), userID)
 		return err
 	})
+}
+
+func nilIfEmpty(b []byte) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return b
 }
 
 // OldKeyFiles lists live files of a space encrypted with an older key
@@ -278,7 +318,8 @@ func (s *Store) OldKeyFiles(ctx context.Context, spaceID, afterID int64, limit i
 	return out, rows.Err()
 }
 
-// PruneSpaceKeys drops old space key versions that no live file uses. It
+// PruneSpaceKeys drops old space key versions that no live file or kept
+// version uses. It
 // returns how many keys it removed.
 func (s *Store) PruneSpaceKeys(ctx context.Context) (int64, error) {
 	var sids []int64
@@ -294,7 +335,8 @@ func (s *Store) PruneSpaceKeys(ctx context.Context) (int64, error) {
 		_, err := s.write(ctx, sid, 0, 0, func(w *writeTx) error {
 			res, err := w.tx.ExecContext(ctx, `DELETE sk FROM space_keys sk JOIN spaces sp ON sp.id=sk.space_id
 				WHERE sk.space_id=? AND sk.version<sp.key_version AND NOT EXISTS (SELECT 1 FROM files f
-				WHERE f.space_id=sk.space_id AND f.key_version=sk.version AND f.deleted=0 AND f.is_dir=0)`, sid)
+				WHERE f.space_id=sk.space_id AND f.key_version=sk.version AND f.deleted=0 AND f.is_dir=0)
+				AND NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.space_id=sk.space_id AND v.key_version=sk.version)`, sid)
 			if err != nil {
 				return err
 			}
@@ -380,6 +422,9 @@ type writeTx struct {
 	seq     int64
 	userID  int64
 	devID   any
+	// noVersion: replaced content is not kept as a version (re-encryption:
+	// the same plaintext under a new key).
+	noVersion bool
 }
 
 func (s *Store) write(ctx context.Context, spaceID, userID, deviceID int64, fn func(w *writeTx) error) (int64, error) {
@@ -429,9 +474,18 @@ func (w *writeTx) put(cur *FileRow, f *FileRow) error {
 	}
 	f.ID = cur.ID
 	f.Version = cur.Version + 1
-	// The old content's blob is no longer referenced unless it moved with f.
-	if cur.BlobID.Valid && cur.BlobID != f.BlobID {
-		if _, err := w.tx.ExecContext(w.ctx, `UPDATE blobs SET deleted_at=NOW(3) WHERE id=?`, cur.BlobID.String); err != nil {
+	// The old content becomes a version (in the trash, if f deletes it),
+	// unless it moved with f. The version keeps its blob alive.
+	if cur.BlobID.Valid && cur.BlobID != f.BlobID && w.noVersion {
+		if _, err := w.tx.ExecContext(w.ctx, `UPDATE blobs SET deleted_at=NOW(3) WHERE id=?
+			AND NOT EXISTS (SELECT 1 FROM file_versions WHERE blob_id=?)`, cur.BlobID.String, cur.BlobID.String); err != nil {
+			return err
+		}
+	} else if cur.BlobID.Valid && cur.BlobID != f.BlobID {
+		if _, err := w.tx.ExecContext(w.ctx, `INSERT INTO file_versions(space_id, path, path_hash, version, size, cipher_size,
+			mtime_ms, blob_id, content_mac, cipher_sha256, key_version, deleted, modified_by_user, modified_by_device)
+			SELECT space_id, path, path_hash, version, size, cipher_size, mtime_ms, blob_id, content_mac, cipher_sha256,
+			key_version, ?, modified_by_user, modified_by_device FROM files WHERE id=?`, f.Deleted, cur.ID); err != nil {
 			return err
 		}
 	}
@@ -531,6 +585,7 @@ type Upload struct {
 	BlobID                    string
 	VolumeID                  int64
 	KeyVersion                int64 // 0: a client from before key versions
+	Reencrypt                 bool  // same content under a new key: keep no version of the old
 }
 
 // ErrKeyVersion rejects an upload encrypted with a key version the space no
@@ -544,6 +599,7 @@ var ErrKeyVersion = errors.New("unknown encryption key version")
 func (s *Store) CommitUpload(ctx context.Context, u Upload) (*proto.FileEntry, int64, error) {
 	var out *FileRow
 	seq, err := s.write(ctx, u.SpaceID, u.UserID, u.DeviceID, func(w *writeTx) error {
+		w.noVersion = u.Reencrypt
 		if err := w.ensureDir(proto.Parent(u.Path)); err != nil {
 			return err
 		}

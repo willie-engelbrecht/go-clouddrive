@@ -68,6 +68,7 @@ type Options struct {
 	State           *state.DB
 	Stats           *stats.Stats
 	Spaces          []SpaceConfig
+	Excluded        []string // top-level folders of the personal space not synced here
 	UploadWorkers   int
 	DownloadWorkers int
 	DeviceName      string
@@ -75,6 +76,7 @@ type Options struct {
 	Logger          *slog.Logger
 	OnStatus        func(Status) // called (throttled) when the status changes
 	OnUnauthorized  func()       // the server rejected the session (revoked)
+	OnSpaces        func()       // the user's list of spaces may have changed
 }
 
 type Engine struct {
@@ -133,23 +135,38 @@ func New(o Options) (*Engine, error) {
 			return nil, err
 		}
 	}
+	var personal *space
+	var shared []*space
+	listed := map[int64]bool{}
 	for _, sc := range o.Spaces {
-		if sc.Kind != "personal" {
-			// Shared spaces would appear as sub folders; not enabled yet.
-			continue
-		}
+		listed[sc.ID] = true
 		kv := kvOf(sc.KeyVersion)
 		if len(sc.Keys[kv]) != gcrypto.KeySize {
+			if sc.Kind != "personal" {
+				// A shared folder whose key has not reached us yet.
+				e.log.Warn("no key yet for shared folder", "name", sc.Name)
+				continue
+			}
 			return nil, fmt.Errorf("no encryption key for space %q", sc.Name)
 		}
-		e.spaces = append(e.spaces, &space{id: sc.ID, name: sc.Name, root: root, keys: sc.Keys, kv: kv,
-			readOnly: sc.ReadOnly, trigger: make(chan struct{}, 1)})
+		sp := &space{id: sc.ID, name: sc.Name, root: root, keys: sc.Keys, kv: kv,
+			readOnly: sc.ReadOnly, trigger: make(chan struct{}, 1)}
+		if sc.Kind == "personal" {
+			personal = sp
+		} else {
+			shared = append(shared, sp)
+		}
 	}
-	if len(e.spaces) == 0 {
+	if personal == nil {
 		return nil, errors.New("no space to sync")
 	}
 	if err := e.prepareRoot(root); err != nil {
 		return nil, err
+	}
+	e.arrangeSpaces(root, personal, shared, listed, o.Excluded)
+	e.spaces = append([]*space{personal}, shared...)
+	for _, sp := range e.spaces {
+		e.loadRules(sp)
 	}
 	return e, e.st.SetMeta("root", root)
 }
@@ -350,6 +367,13 @@ func (e *Engine) pullLoop(sp *space, firstDone func()) {
 // only advances once every change of a page was applied.
 func (e *Engine) pullOnce(sp *space) {
 	for e.ctx.Err() == nil {
+		if !e.ensureRoot(sp) {
+			e.setError(fmt.Errorf("sync folder %s is missing", sp.root))
+			return
+		}
+		if sp.rewind.Swap(false) {
+			e.st.SetCursor(sp.id, 0)
+		}
 		cursor := e.st.Cursor(sp.id)
 		resp, err := e.api.Changes(e.ctx, sp.id, cursor)
 		if err != nil {
@@ -358,6 +382,9 @@ func (e *Engine) pullOnce(sp *space) {
 				e.setOnline(false)
 				if apiclient.StatusOf(err) == http.StatusUnauthorized && e.opts.OnUnauthorized != nil {
 					go e.opts.OnUnauthorized()
+				}
+				if apiclient.StatusOf(err) == http.StatusNotFound {
+					e.spacesChanged() // no longer a member
 				}
 			}
 			return
@@ -418,7 +445,11 @@ func (e *Engine) eventsLoop() {
 		for _, sp := range e.spaces {
 			e.requestPull(sp) // catch up on anything missed while offline
 		}
+		e.spacesChanged()
 		for ev := range ch {
+			if ev.Type == "spaces" {
+				e.spacesChanged()
+			}
 			for _, sp := range e.spaces {
 				if sp.id == ev.SpaceID {
 					e.requestPull(sp)
@@ -430,6 +461,22 @@ func (e *Engine) eventsLoop() {
 			e.setOnline(false)
 		}
 	}
+}
+
+func (e *Engine) spacesChanged() {
+	if e.opts.OnSpaces != nil {
+		go e.opts.OnSpaces() // may restart this engine
+	}
+}
+
+// Locate finds the space and path of a local file.
+func (e *Engine) Locate(abs string) (space int64, rel string, ok bool) {
+	for _, sp := range e.spaces {
+		if rel, ok := sp.rel(abs); ok && rel != "" && !sp.skip(rel) {
+			return sp.id, rel, true
+		}
+	}
+	return 0, "", false
 }
 
 func (e *Engine) pingLoop() {
@@ -484,13 +531,10 @@ type fsWatcher interface {
 // watchLoop watches the sync folders and reconciles changed paths after
 // they settle (debounce), plus a full rescan every 5 minutes.
 func (e *Engine) watchLoop() {
-	roots := make([]string, len(e.spaces))
-	for i, sp := range e.spaces {
-		roots[i] = sp.root
-	}
 	var events <-chan string
 	var errs <-chan error
-	if w, err := newWatcher(roots); err != nil {
+	// Shared folders are inside the sync folder: one watch covers all.
+	if w, err := newWatcher([]string{e.Root()}); err != nil {
 		e.log.Error("file watcher unavailable, falling back to periodic scans", "err", err)
 	} else {
 		defer w.Close()
@@ -551,7 +595,7 @@ func (e *Engine) watchLoop() {
 
 func (e *Engine) onFSEvent(name string) {
 	for _, sp := range e.spaces {
-		if rel, ok := sp.rel(name); ok && !ignored(rel) {
+		if rel, ok := sp.rel(name); ok && !sp.skip(rel) {
 			e.markDirty(sp, rel)
 			return
 		}
@@ -568,6 +612,10 @@ func (e *Engine) flushDirty() {
 		// A path's parent is included, so a rename (old name gone, new
 		// name created) is seen as a whole and detected as a move.
 		roots := map[string]bool{}
+		if (paths[""] || paths[IgnoreFile]) && e.loadRules(sp) {
+			paths = map[string]bool{"": true}
+			e.requestPull(sp)
+		}
 		for p := range paths {
 			if p == "" {
 				roots = map[string]bool{"": true}

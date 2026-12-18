@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -124,5 +125,40 @@ func TestContentMAC(t *testing.T) {
 	}
 	if bytes.Equal(sum(k1, "x"), sum(k2, "x")) || bytes.Equal(sum(k1, "x"), sum(k1, "y")) {
 		t.Fatal("MAC collision")
+	}
+}
+
+func TestRecoveryKey(t *testing.T) {
+	k := NewRecoveryKey()
+	if len(k) != 39 || strings.Count(k, "-") != 7 {
+		t.Fatalf("bad format %q", k)
+	}
+	n, ok := NormalizeRecoveryKey(" " + strings.ToLower(strings.ReplaceAll(k, "-", " ")) + " ")
+	if !ok || n != strings.ReplaceAll(k, "-", "") {
+		t.Fatalf("normalize: %q %v", n, ok)
+	}
+	if _, ok := NormalizeRecoveryKey("my passphrase"); ok {
+		t.Fatal("a passphrase looks like a recovery key")
+	}
+}
+
+func TestSealOpen(t *testing.T) {
+	pub, priv := NewKeyPair()
+	key := NewKey()
+	sealed, err := Seal(pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Open(priv, sealed)
+	if err != nil || !bytes.Equal(got, key) {
+		t.Fatalf("open: %v", err)
+	}
+	_, other := NewKeyPair()
+	if _, err := Open(other, sealed); !errors.Is(err, ErrWrongKey) {
+		t.Fatalf("another private key opened it: %v", err)
+	}
+	sealed[40] ^= 1
+	if _, err := Open(priv, sealed); err == nil {
+		t.Fatal("tampered sealed key opened")
 	}
 }

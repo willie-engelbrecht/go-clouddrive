@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go-clouddrive/internal/client/state"
@@ -32,6 +33,10 @@ type space struct {
 	kv       int64            // the version new uploads use
 	readOnly bool
 	trigger  chan struct{} // ask the puller to fetch changes
+	rewind   atomic.Bool   // the puller must start over from the first change
+	skipDirs []string      // folders not synced in this space
+	shared   bool          // a shared folder inside the sync folder
+	rules    atomic.Pointer[rules]
 }
 
 func (s *space) abs(rel string) string {
@@ -63,7 +68,7 @@ func ignored(rel string) bool {
 		switch {
 		case part == TmpDirName, lp == "desktop.ini", lp == "thumbs.db", lp == ".ds_store",
 			strings.HasPrefix(part, "~$"), strings.HasPrefix(part, ".~lock."),
-			strings.HasSuffix(lp, ".gocd-part"):
+			strings.HasSuffix(lp, ".gocd-part"), strings.HasSuffix(lp, ".tmp"):
 			return true
 		}
 	}
@@ -130,7 +135,7 @@ func (s *space) scan(rel string) (map[string]localInfo, error) {
 		if !ok || r == "" {
 			return nil
 		}
-		if ignored(r) {
+		if s.skip(r) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -223,6 +228,12 @@ func topmost(paths map[string]bool) []string {
 // the work to make the server match. Renames are detected and sent as
 // server-side moves instead of upload + delete.
 func (e *Engine) reconcile(sp *space, roots []string) {
+	if !sp.rootExists() {
+		// It would look like every file being deleted.
+		e.log.Warn("folder is missing", "folder", sp.root)
+		e.requestPull(sp)
+		return
+	}
 	if sp.readOnly {
 		return
 	}
@@ -238,7 +249,7 @@ func (e *Engine) reconcile(sp *space, roots []string) {
 			local[k] = v
 		}
 		for k, v := range e.st.Under(sp.id, r) {
-			if !ignored(k) {
+			if !sp.skip(k) {
 				known[k] = v
 			}
 		}

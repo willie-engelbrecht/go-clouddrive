@@ -9,6 +9,7 @@ import (
 
 	"go-clouddrive/internal/server/admin"
 	"go-clouddrive/internal/server/api"
+	"go-clouddrive/internal/server/backup"
 	"go-clouddrive/internal/server/config"
 	"go-clouddrive/internal/server/db"
 	"go-clouddrive/internal/server/metrics"
@@ -20,6 +21,7 @@ type Server struct {
 	Store   *db.Store
 	Storage *storage.Storage
 	Metrics *metrics.Metrics
+	Backups *backup.Backups // nil when backups are off
 	Handler http.Handler
 }
 
@@ -51,6 +53,11 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 		store.Close()
 		return nil, err
 	}
+	var bk *backup.Backups
+	if cfg.BackupDir != "" {
+		bk = &backup.Backups{DB: store.DB, Dir: cfg.BackupDir, Keep: cfg.BackupKeep}
+		adm.Backups = bk
+	}
 	adm.Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := store.DB.PingContext(r.Context()); err != nil {
@@ -59,7 +66,7 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 		}
 		w.Write([]byte("ok"))
 	})
-	return &Server{Cfg: cfg, Store: store, Storage: st, Metrics: m, Handler: logRequests(mux)}, nil
+	return &Server{Cfg: cfg, Store: store, Storage: st, Metrics: m, Backups: bk, Handler: logRequests(mux)}, nil
 }
 
 // RunBackground starts metrics flushing, blob GC and session cleanup.
@@ -67,6 +74,9 @@ func (s *Server) RunBackground(ctx context.Context) {
 	go s.Metrics.Run(ctx, s.Store)
 	go s.Storage.RunGC(ctx, 10*time.Minute, 5*time.Minute)
 	go s.Storage.RunOrphanSweep(ctx)
+	if s.Backups != nil {
+		go s.Backups.Run(ctx)
+	}
 	go func() {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()
@@ -75,6 +85,12 @@ func (s *Server) RunBackground(ctx context.Context) {
 			if err := s.Store.PurgeMetrics(ctx, time.Now().Add(-db.MetricsRetention)); err != nil {
 				slog.Error("purge old metrics", "err", err)
 			}
+			if n, err := s.Store.PurgeVersions(ctx, time.Now().AddDate(0, 0, -s.Cfg.VersionRetentionDays)); err != nil {
+				slog.Error("purge old file versions", "err", err)
+			} else if n > 0 {
+				slog.Info("purged old file versions", "count", n)
+			}
+			s.Storage.ExpireUploads(ctx, time.Now().Add(-24*time.Hour))
 			if n, err := s.Store.PruneSpaceKeys(ctx); err != nil {
 				slog.Error("prune old space keys", "err", err)
 			} else if n > 0 {

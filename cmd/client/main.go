@@ -5,6 +5,7 @@
 //	gocd login --server URL --user NAME --token TOKEN [--sync-dir DIR] [--trust-cert]
 //	gocd logout
 //	gocd change-passphrase [--reencrypt]
+//	gocd recovery-key         create a new recovery key
 //	gocd status
 //
 // The encryption passphrase is asked on the terminal, or taken from the
@@ -56,8 +57,10 @@ func main() {
 		err = status(cfgDir)
 	case "change-passphrase":
 		err = changePassphrase(cfgDir, args)
+	case "recovery-key":
+		err = recoveryKey(cfgDir)
 	default:
-		err = fmt.Errorf("unknown command %q (gui, run, login, logout, status, change-passphrase)", cmd)
+		err = fmt.Errorf("unknown command %q (gui, run, login, logout, status, change-passphrase, recovery-key)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -182,6 +185,16 @@ func (p *termPrompter) NewPassphrase() (string, error) {
 	}
 }
 
+func (p *termPrompter) ShowRecoveryKey(key string) {
+	fmt.Println()
+	fmt.Println("Your recovery key (shown only now; store it somewhere safe, e.g. print it):")
+	fmt.Println()
+	fmt.Println("    " + key)
+	fmt.Println()
+	fmt.Println("If you forget your passphrase, enter this key where the passphrase is asked.")
+	fmt.Println()
+}
+
 func (p *termPrompter) Passphrase(retry bool) (string, error) {
 	if retry {
 		if os.Getenv("GOCD_PASSPHRASE") != "" {
@@ -284,12 +297,35 @@ func changePassphrase(cfgDir string, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := c.ChangePassphrase(ctx, pass, *reencrypt); err != nil {
+	recovery, err := c.ChangePassphrase(ctx, p, pass, *reencrypt)
+	if err != nil {
 		return err
 	}
 	fmt.Println("Encryption passphrase changed. Use the new one on your other devices.")
+	p.ShowRecoveryKey(recovery)
 	if *reencrypt {
 		fmt.Println("Files are re-encrypted in the background by a running client (gocd run, or the tray app).")
 	}
+	return nil
+}
+
+func recoveryKey(cfgDir string) error {
+	c, err := core.Open(cfgDir, newLogger(cfgDir, false))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if !c.LoggedIn() {
+		return core.ErrNotLoggedIn
+	}
+	p := &termPrompter{in: bufio.NewReader(os.Stdin)}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	key, err := c.CreateRecoveryKey(ctx, p)
+	if err != nil {
+		return err
+	}
+	fmt.Println("New recovery key created; the previous one no longer works.")
+	p.ShowRecoveryKey(key)
 	return nil
 }

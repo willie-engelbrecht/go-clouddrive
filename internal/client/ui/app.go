@@ -39,6 +39,8 @@ type App struct {
 	itStop    *fyne.MenuItem
 	itPause   *fyne.MenuItem
 	itSyncNow *fyne.MenuItem
+	itShared  *fyne.MenuItem
+	itRestore *fyne.MenuItem
 	itAccount *fyne.MenuItem
 	itUpdate  *fyne.MenuItem // Linux: "Update available", once one is
 
@@ -129,6 +131,8 @@ func (a *App) buildMenu() {
 		go a.c.SetPaused(!a.c.Cfg.Paused)
 	})
 	a.itSyncNow = fyne.NewMenuItem("Sync now", func() { go a.c.Rescan() })
+	a.itShared = fyne.NewMenuItem("Shared folders…", a.showSharing)
+	a.itRestore = fyne.NewMenuItem("Restore files…", a.showRestore)
 	a.itAccount = fyne.NewMenuItem("Sign in…", a.accountAction)
 	a.menu = fyne.NewMenu("Go-CloudDrive",
 		a.itStatus,
@@ -136,6 +140,8 @@ func (a *App) buildMenu() {
 		a.itOpen,
 		fyne.NewMenuItemSeparator(),
 		a.itStart, a.itPause, a.itStop, a.itSyncNow,
+		fyne.NewMenuItemSeparator(),
+		a.itShared, a.itRestore,
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem("Transfer history", a.showHistory),
 		fyne.NewMenuItem("Performance", a.showPerformance),
@@ -191,6 +197,8 @@ func (a *App) updateStatus(s core.Status) {
 	a.itStop.Disabled = !s.Started
 	a.itPause.Disabled = !s.LoggedIn
 	a.itSyncNow.Disabled = !s.Started
+	a.itShared.Disabled = !s.LoggedIn
+	a.itRestore.Disabled = !s.LoggedIn
 	if a.c.Cfg.Paused {
 		a.itPause.Label = "Resume syncing"
 	} else {

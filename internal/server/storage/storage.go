@@ -205,6 +205,95 @@ func (s *Storage) Receive(vol *db.Volume, r io.Reader, wantSize int64, wantSHA s
 	return &Received{ID: id, Volume: vol, Size: n, SHA256: sum, path: final}, nil
 }
 
+// ---- resumable uploads ----
+
+// NewUploadID returns an id for an upload session.
+func NewUploadID() string { return newBlobID() }
+
+// PartPath is where the data of an upload session collects.
+func PartPath(vol *db.Volume, id string) string {
+	return filepath.Join(vol.Path, "tmp", "upload-"+id+".part")
+}
+
+// ErrOffset means a chunk does not start where the received data ends.
+var ErrOffset = errors.New("chunk does not continue the upload")
+
+// AppendPart adds a chunk at offset to an upload's partial file, never
+// beyond max bytes in all, and returns the size the file has afterwards.
+// A chunk cut off midway keeps what arrived, so the client resumes there.
+func AppendPart(path string, offset int64, r io.Reader, max int64) (int64, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o640)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+	if offset != size {
+		return size, ErrOffset
+	}
+	n, err := io.Copy(f, io.LimitReader(r, max-size))
+	if serr := f.Sync(); err == nil {
+		err = serr
+	}
+	return size + n, err
+}
+
+// PartSize returns how much of an upload arrived.
+func PartSize(path string) int64 {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// AdoptPart turns a complete partial file into a blob, after checking its
+// size and SHA-256 like Receive does.
+func (s *Storage) AdoptPart(vol *db.Volume, path string, wantSize int64, wantSHA string) (*Received, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	f.Close()
+	if err != nil {
+		return nil, err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if n != wantSize || sum != wantSHA {
+		os.Remove(path)
+		return nil, fmt.Errorf("%w: got %d bytes sha256 %s", ErrHashMismatch, n, sum)
+	}
+	id := newBlobID()
+	final := blobPath(vol.Path, id)
+	if err := os.MkdirAll(filepath.Dir(final), 0o750); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(path, final); err != nil {
+		return nil, err
+	}
+	return &Received{ID: id, Volume: vol, Size: n, SHA256: sum, path: final}, nil
+}
+
+// ExpireUploads drops upload sessions started before cutoff and their
+// partial files.
+func (s *Storage) ExpireUploads(ctx context.Context, cutoff time.Time) {
+	old, err := s.db.ExpiredUploadSessions(ctx, cutoff)
+	if err != nil {
+		slog.Error("expire upload sessions", "err", err)
+		return
+	}
+	for _, u := range old {
+		if vol, err := s.db.GetVolume(ctx, u.VolumeID); err == nil {
+			os.Remove(PartPath(vol, u.ID))
+		}
+	}
+}
+
 // Open opens a committed blob for reading.
 func (s *Storage) Open(ctx context.Context, blobID string) (*os.File, error) {
 	volPath, err := s.db.BlobLocation(ctx, blobID)

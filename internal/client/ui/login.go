@@ -79,6 +79,9 @@ func (a *App) showLogin() {
 				token.SetText("")
 				w.Hide()
 				a.notify("Signed in", "Go-CloudDrive is syncing "+cfg.SyncDir)
+				if cfg.MustChangePassphrase {
+					a.showChangePassphrase("You signed in with your recovery key. Choose a new passphrase.", false)
+				}
 			})
 			if err == nil {
 				a.startSync()
@@ -201,4 +204,14 @@ func (p *guiPrompter) Passphrase(retry bool) (string, error) {
 		return "", errCancelled
 	}
 	return r.s, nil
+}
+
+// ShowRecoveryKey shows the new account's recovery key and waits until the
+// user closed it.
+func (p *guiPrompter) ShowRecoveryKey(key string) {
+	done := make(chan struct{})
+	fyne.Do(func() {
+		p.a.showRecoveryKeyThen(key, "Your encryption is set up.", func() { close(done) })
+	})
+	<-done
 }

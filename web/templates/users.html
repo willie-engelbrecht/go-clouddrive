@@ -23,6 +23,7 @@
       <td>{{bytes .UsedBytes}}{{if gt .QuotaBytes 0}} of {{bytes .QuotaBytes}}<div class="bar"><span style="width:{{pct .UsedBytes .QuotaBytes}}%"></span></div>{{end}}</td>
       <td class="num">{{.DeviceCount}}</td>
       <td>{{if .HasKeys}}<span class="badge good">set up</span>{{else}}<span class="badge">not yet</span>{{end}}
+        {{if .HasKeys}}{{if .HasRecovery}}<span class="badge good" title="The user can regain access with their recovery key">recovery key</span>{{else}}<span class="badge warn" title="Without a recovery key a forgotten passphrase loses all files">no recovery key</span>{{end}}{{end}}
         {{if eq .KeyChange "passphrase"}}<span class="badge warn" title="The user's next signed-in device asks for a new passphrase">new passphrase requested</span>{{end}}
         {{if eq .KeyChange "reencrypt"}}<span class="badge warn" title="The user's next signed-in device asks for a new passphrase and re-encrypts every file">re-encryption requested</span>{{end}}
         {{if gt .OldKeyFiles 0}}<span class="badge warn">re-encrypting: {{.OldKeyFiles}} files left</span>{{end}}
@@ -50,9 +51,9 @@
       </td>
       <td style="white-space:nowrap">
         <a class="btn" href="/admin/tokens?user={{.ID}}" style="padding:5px 10px">Token</a>
-        <form method="post" action="/admin/users/{{.ID}}/reset-keys" class="inline" onsubmit="return confirm('Reset encryption for {{.Username}}? ALL of this user\'s files are deleted, because they cannot be decrypted without the passphrase.')">
+        <form method="post" action="/admin/users/{{.ID}}/reset-keys" class="inline" onsubmit="return confirm('Reset encryption for {{.Username}}? ALL of this user\'s files are deleted, because they cannot be decrypted without the passphrase. Folders they share with others are deleted too, and others must share theirs with this user again.')">
           <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit" title="Use when the user lost their passphrase">Reset keys</button></form>
-        <form method="post" action="/admin/users/{{.ID}}/delete" class="inline" onsubmit="return confirm('Delete user {{.Username}} and all their files?')">
+        <form method="post" action="/admin/users/{{.ID}}/delete" class="inline" onsubmit="return confirm('Delete user {{.Username}} and all their files, including the folders they share with others?')">
           <input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" type="submit">Delete</button></form>
       </td>
     </tr>

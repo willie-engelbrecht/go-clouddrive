@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -27,6 +28,10 @@ type Config struct {
 	MaxTransfersPerUser int
 
 	ClientsDir string // client installers served at /downloads/
+
+	VersionRetentionDays int    // how long earlier versions and deleted files are kept
+	BackupDir            string // daily database backups ("" = off)
+	BackupKeep           int    // how many backups to keep
 }
 
 // Load reads envFile (ignored if missing) and then the process environment.
@@ -38,27 +43,38 @@ func Load(envFile string) (*Config, error) {
 		}
 	}
 	c := &Config{
-		DBHost:              get("DB_HOST", "127.0.0.1"),
-		DBPort:              get("DB_PORT", "3306"),
-		DBUser:              get("DB_USER", ""),
-		DBPassword:          get("DB_PASSWORD", ""),
-		DBName:              get("DB_NAME", "gocd"),
-		AdminUser:           get("ADMIN_USER", "admin"),
-		AdminPassword:       get("ADMIN_PASSWORD", ""),
-		ListenAddr:          get("LISTEN_ADDR", ":8443"),
-		PublicURL:           get("PUBLIC_URL", ""),
-		TLSCert:             get("TLS_CERT", ""),
-		TLSKey:              get("TLS_KEY", ""),
-		DefaultVolumePath:   get("DEFAULT_VOLUME_PATH", "./data/vol1"),
-		MaxTransfersPerUser: 8,
-		ClientsDir:          get("CLIENTS_DIR", "dist/clients"),
+		DBHost:            get("DB_HOST", "127.0.0.1"),
+		DBPort:            get("DB_PORT", "3306"),
+		DBUser:            get("DB_USER", ""),
+		DBPassword:        get("DB_PASSWORD", ""),
+		DBName:            get("DB_NAME", "gocd"),
+		AdminUser:         get("ADMIN_USER", "admin"),
+		AdminPassword:     get("ADMIN_PASSWORD", ""),
+		ListenAddr:        get("LISTEN_ADDR", ":8443"),
+		PublicURL:         get("PUBLIC_URL", ""),
+		TLSCert:           get("TLS_CERT", ""),
+		TLSKey:            get("TLS_KEY", ""),
+		DefaultVolumePath: get("DEFAULT_VOLUME_PATH", "./data/vol1"),
+		ClientsDir:        get("CLIENTS_DIR", "dist/clients"),
 	}
-	if v := os.Getenv("MAX_TRANSFERS_PER_USER"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			return nil, fmt.Errorf("MAX_TRANSFERS_PER_USER: invalid value %q", v)
+	c.BackupDir = get("BACKUP_DIR", filepath.Join(filepath.Dir(filepath.Clean(c.DefaultVolumePath)), "backups"))
+	for _, n := range []struct {
+		key      string
+		dst      *int
+		def, min int
+	}{
+		{"MAX_TRANSFERS_PER_USER", &c.MaxTransfersPerUser, 8, 1},
+		{"VERSION_RETENTION_DAYS", &c.VersionRetentionDays, 30, 0},
+		{"BACKUP_KEEP", &c.BackupKeep, 7, 1},
+	} {
+		*n.dst = n.def
+		if v := os.Getenv(n.key); v != "" {
+			i, err := strconv.Atoi(v)
+			if err != nil || i < n.min {
+				return nil, fmt.Errorf("%s: invalid value %q", n.key, v)
+			}
+			*n.dst = i
 		}
-		c.MaxTransfersPerUser = n
 	}
 	if c.DBUser == "" {
 		return nil, fmt.Errorf("DB_USER is not set (see .env.example)")

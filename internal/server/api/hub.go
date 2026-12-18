@@ -50,6 +50,22 @@ func (h *Hub) Notify(spaceID, seq int64) {
 	}
 }
 
+// userTopic is the subscription for events about a user rather than a space;
+// negative so it never equals a space id.
+func userTopic(userID int64) int64 { return -userID }
+
+// NotifyUser tells a user's clients that the list of their spaces changed.
+func (h *Hub) NotifyUser(userID int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.subs[userTopic(userID)] {
+		select {
+		case ch <- proto.Event{Type: "spaces"}:
+		default:
+		}
+	}
+}
+
 // Limiter caps concurrent transfers per user.
 type Limiter struct {
 	mu   sync.Mutex

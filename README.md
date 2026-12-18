@@ -17,17 +17,17 @@ File contents are encrypted on the client; the server only stores ciphertext.
 - **Encryption**: on the first sign-in the user picks a passphrase. A random
   master key is wrapped with an Argon2id key from that passphrase; every file
   gets its own key and is encrypted with AES-256-GCM in 1 MiB chunks. The
-  server never sees the passphrase or any key, so **a forgotten passphrase
-  cannot be recovered** (an admin can only "Reset keys", which makes the
-  existing files unreadable). A signed-in computer can set a new passphrase
-  without the old one, though, and can also re-encrypt every file with new
-  keys (see [Changing the passphrase](#changing-the-passphrase)).
+  server never sees the passphrase or any key, so it cannot recover a
+  forgotten passphrase. The [recovery key](#recovery-key) can, and a signed-in
+  computer can set a new passphrase without the old one (see
+  [Changing the passphrase](#changing-the-passphrase)). **Without either, the
+  files are lost**: all an admin can do is "Reset keys", which deletes them.
 - **Integrity**: the server checks the SHA-256 of every uploaded ciphertext;
   the client checks it again on download and verifies a keyed MAC of the
   plaintext before a file is put in place.
 - Paths, sizes and timestamps are stored in plain text so the admin UI can show
-  them. Files live in *spaces* (today: one personal space per user) so that
-  sharing can be added later without re-encrypting anything.
+  them. Files live in *spaces*: one personal space per user, and one for each
+  [shared folder](#shared-folders). Every space has its own key.
 
 ## Server
 
@@ -47,6 +47,9 @@ create tables in `DB_NAME` (migrations run at start-up), and to create and drop
 | `TLS_CERT`, `TLS_KEY` | PEM files; empty = plain HTTP (testing only) |
 | `DEFAULT_VOLUME_PATH` | first storage volume, created if no volume exists |
 | `MAX_TRANSFERS_PER_USER` | parallel transfers per user before the server answers 429 |
+| `VERSION_RETENTION_DAYS` | days that earlier versions and deleted files are kept (default 30; 0 = not kept) |
+| `BACKUP_DIR` | folder for daily database backups (default: `backups` next to the default volume; empty = off) |
+| `BACKUP_KEEP` | number of database backups to keep (default 7) |
 | `CLIENTS_DIR` | folder with the client installers (default `dist/clients`; the container sets its own) |
 
 ### Run in a container (podman)
@@ -114,6 +117,33 @@ podman-compose up -d --build
   keeps the running container on the old one. Your data stays in the data
   folder. View logs with `podman-compose logs -f`.
 
+### Backups
+
+Back up two things: the database, and the volume folders (`vol1/` and any you
+added), which hold the encrypted file contents.
+
+The server writes the database to `BACKUP_DIR` as a gzipped SQL file once a
+day and keeps the newest `BACKUP_KEEP` files. The **Volumes** page lists them,
+downloads them, and has a **Back up now** button. By default they are on the
+same disk as the files, so copy them to another machine as well. A backup
+contains wrapped keys and password hashes: keep it private.
+
+Copy the database backup first and the volumes after it. Files uploaded in
+between are then extra, not missing.
+
+To restore:
+
+1. Stop the server.
+2. Load the backup into an empty database:
+   `gunzip -c gocd-db-YYYYMMDD-HHMMSS.sql.gz | mysql -h HOST -u USER -p DB_NAME`
+3. Put the volume folders back if they were lost too, and start the server.
+4. On every client sign out and in again (local files are kept). The client
+   then compares all files with the server and uploads what was added or
+   changed after the backup. Files deleted after the backup come back.
+
+The daily clean-up removes stored files the restored database does not know,
+so do step 4 from the computers that have the newest files.
+
 ### Run without a container
 
 ```sh
@@ -138,8 +168,8 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
   re-encryption of all files). The column shows a pending request and how many
   files still wait to be re-encrypted.
 - **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
-- **Devices** (with the client version each one runs), **Volumes** and
-  **Transfers** (searchable by file name).
+- **Devices** (with the client version each one runs), **Volumes** (also
+  [database backups](#backups)) and **Transfers** (searchable by file name).
 - **Install clients** – copy-and-paste commands that download and install the
   client on a new computer (see below).
 
@@ -266,15 +296,17 @@ tools installed (not tested yet).
    client shows its fingerprint. Compare it with
    `openssl x509 -in ~/gocd-data/tls/server.crt -noout -fingerprint -sha256`
    on the server before trusting it.
-3. Choose a passphrase. On every other computer, enter the same passphrase.
+3. Choose a passphrase and store the recovery key that is shown. On every
+   other computer, enter the same passphrase.
 4. Put files in the sync folder (on Windows: Go-CloudDrive in Explorer's
    navigation pane).
 
 The tray icon shows the state: synced, syncing, paused, offline or error.
 The menu has Start, Stop, Pause/Resume, Sync now, **Transfer history**
 (each upload and download with size, speed and time), **Performance** (speed,
-latency and total charts), **Settings** (folder, parallel
-transfers, start at sign-in) and Sign in/Sign out. Signing out keeps your local
+latency and total charts), **Shared folders**, **Restore files**,
+**Settings** (folder, synced folders, parallel transfers, speed limits, start
+at sign-in, passphrase, recovery key) and Sign in/Sign out. Signing out keeps your local
 files.
 
 On Windows the sync folder is registered with the Cloud Files API (the
@@ -293,6 +325,95 @@ Linux note: the tray icon needs a StatusNotifier host. On GNOME install the
 "AppIndicator and KStatusNotifierItem Support" extension. Without one, the client
 still syncs, but there is no tray menu.
 
+### Restoring files
+
+The server keeps earlier versions of changed files and all deleted files for
+30 days (`VERSION_RETENTION_DAYS`). They do not count towards the quota, but
+they do use disk space. Tray menu → **Restore files…**:
+
+- **Deleted files**: search by name and press **Restore**. The file returns to
+  its old folder.
+- **Earlier versions**: choose a file in the sync folder and restore one of its
+  earlier versions. The current content becomes a version itself, so a restore
+  can be undone.
+
+The restored file then syncs to all computers.
+
+### Ignoring files
+
+Create a file `.gocdignore` at the top of the sync folder, with one pattern per
+line:
+
+```
+# any file or folder with such a name, at any depth
+*.log
+node_modules
+# only at the top of the sync folder
+/out
+# a path from the top; * does not match a /
+docs/*.pdf
+```
+
+There is no `!` to make exceptions. The file syncs, so the same rules hold on
+all your computers. A shared folder can have its own `.gocdignore`. Files that
+were uploaded before a rule existed stay on the server, but no longer sync.
+When a rule is removed, the files it covered sync again.
+
+Always ignored: `*.tmp`, `desktop.ini`, `Thumbs.db`, `.DS_Store`, and the lock
+files of Office (`~$…`) and LibreOffice (`.~lock.…`).
+
+### Choosing folders
+
+**Settings → Choose folders…** selects which top-level folders sync to this
+computer. Unticking one removes its local copies, but not files with changes
+that were not synced yet. Nothing is deleted on the server or on other
+computers. Ticking it again downloads the folder.
+
+### Speed limits and large files
+
+**Settings** has an upload and a download limit in KB/s, for all transfers
+together; they apply at once. Files over 8 MB upload in pieces of 4 MB: after a
+dropped connection or a server restart, the upload goes on from the last piece
+received. The server drops an unfinished upload after a day.
+
+### Shared folders
+
+Tray menu → **Shared folders…** creates a shared folder and invites other users
+of the same server by username, as *can edit* or *can view*. Inviting a member
+again changes the role. The folder appears in the sync folder as
+`Shared/<name>` for everyone; if you already have a folder there, the shared one
+gets a number after its name and yours is left alone. It uses the quota of its
+owner.
+
+- Each shared folder has its own key, which the owner's client encrypts for
+  each member's public key. The server cannot read it.
+- A user can be invited once they have a key pair. New accounts get one at the
+  first sign-in, older ones when they create a recovery key.
+- If you delete a whole shared folder on your computer, it is downloaded again.
+  Deleting files *in* it deletes them for everyone; **Restore files** brings
+  them back.
+- When someone leaves or is removed, their copy moves out of the sync folder to
+  `<sync folder> - no longer shared`. They lose access to the server's copy, but
+  keep what they already downloaded. The folder's key does not change.
+- The owner can delete a shared folder only when it has no files left.
+- "Re-encrypt all my files" covers your own files, not shared folders.
+- Deleting a user, or resetting their keys, also deletes the folders they own.
+
+The client gets a member's public key from the server and does not verify it
+independently. A malicious server could hand out its own key at the moment you
+invite someone, and so read that folder.
+
+### Recovery key
+
+The recovery key is shown once, when you first sign in. Print it or keep it in
+a password manager. If you forget the passphrase, type the recovery key where
+the passphrase is asked; the client then asks for a new passphrase. Changing
+the passphrase also makes a new recovery key, and the old one stops working.
+**Settings → New recovery key…** (or `gocd recovery-key`) makes one at any time,
+also for accounts that have none. The **Users** page shows who has one.
+
+Anyone with the recovery key *and* a sign-in token can read your files.
+
 ### Command line
 
 ```
@@ -303,6 +424,7 @@ gocd [--config-dir DIR] run --headless        sync without a GUI
 gocd [--config-dir DIR] status
 gocd [--config-dir DIR] logout
 gocd [--config-dir DIR] change-passphrase [--reencrypt]
+gocd [--config-dir DIR] recovery-key          make a new recovery key
 ```
 
 The passphrase is read from the terminal, or from `GOCD_PASSPHRASE`.
@@ -313,15 +435,15 @@ database, so it only works while no client is running for that config dir.
 
 ### Changing the passphrase
 
-**Settings → Change encryption passphrase…** (or `gocd change-passphrase`)
+**Settings → Change passphrase…** (or `gocd change-passphrase`)
 sets a new passphrase from a computer that is signed in. The old passphrase is
 not needed, because that computer already holds the keys. This is also the fix
 when another computer does not accept the passphrase: change it on a computer
 that works, then use the new one. A new master key replaces the old one, and
 the server only ever sees keys wrapped with the new passphrase.
 
-With **Also re-encrypt all my files** (`--reencrypt`) each space also gets a
-new key. New uploads use it at once. Every running client that has the new key
+With **Also re-encrypt all my files** (`--reencrypt`) your personal space also
+gets a new key. New uploads use it at once. Every running client that has the new key
 then works through the older files in the background: download, decrypt,
 encrypt with the new key, upload. This is streamed, so no plaintext is written
 to disk, and the tray shows "Re-encrypting files…". A file changed meanwhile
@@ -354,4 +476,5 @@ The server and end-to-end tests need MySQL. They read the env file named by
 `GOCD_TEST_ENV` (default: the repository's `.env`) and are skipped if it does
 not exist. `internal/client/e2e_test.go` runs a real server and two
 clients and checks bulk copy, edits, renames, deletes and conflicts.
+[TESTING.md](TESTING.md) lists the tests per feature and has manual test plans.
 `go run ./cmd/iconsgen` regenerates all icons from `assets/icon.svg`.

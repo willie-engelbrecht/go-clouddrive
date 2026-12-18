@@ -36,7 +36,7 @@ func TestChangePassphraseReencrypt(t *testing.T) {
 		t.Fatal(err)
 	}
 	downA := ca.Stats.FilesDown.Load()
-	if err := ca.ChangePassphrase(ctx, "a brand new passphrase", true); err != nil {
+	if _, err := ca.ChangePassphrase(ctx, nil, "a brand new passphrase", true); err != nil {
 		t.Fatal(err)
 	}
 

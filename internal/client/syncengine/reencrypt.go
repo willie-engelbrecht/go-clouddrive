@@ -123,7 +123,7 @@ func (e *Engine) reencrypt(sp *space, en proto.FileEntry) error {
 	macHex := hex.EncodeToString(newMAC.Sum(nil))
 	entry, err := e.api.Upload(e.ctx, sp.id, apiclient.UploadInfo{
 		Path: en.Path, BaseVersion: en.Version, PlainSize: n, CipherSize: gcrypto.CipherSize(n), MTime: en.MTime,
-		ContentMAC: macHex, CipherSHA256: hex.EncodeToString(newSHA.Sum(nil)), KeyVersion: sp.kv,
+		ContentMAC: macHex, CipherSHA256: hex.EncodeToString(newSHA.Sum(nil)), KeyVersion: sp.kv, Reencrypt: true,
 	}, tmp)
 	if apiclient.StatusOf(err) == http.StatusConflict {
 		return nil // changed meanwhile

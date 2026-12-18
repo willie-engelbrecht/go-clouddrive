@@ -82,6 +82,8 @@ type Client struct {
 	session atomic.Value // string
 	hc      *http.Client
 	Counter Counter
+
+	upLimit, downLimit rateLimit
 }
 
 // New creates a client. pin, if set, is the hex SHA-256 of the server's
@@ -299,6 +301,25 @@ func (c *Client) OldKeyFiles(ctx context.Context, space, after int64) ([]proto.F
 	return out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/old-key-files?after=%d&limit=200", space, after), nil, &out)
 }
 
+// Versions lists the kept earlier contents of a file, newest first.
+func (c *Client) Versions(ctx context.Context, space int64, path string) ([]proto.FileVersion, error) {
+	var out []proto.FileVersion
+	return out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/versions?%s", space, url.Values{"path": {path}}.Encode()), nil, &out)
+}
+
+// Trash lists deleted files that can be restored; q filters by path.
+func (c *Client) Trash(ctx context.Context, space int64, q string) ([]proto.FileVersion, error) {
+	var out []proto.FileVersion
+	return out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/trash?%s", space, url.Values{"q": {q}}.Encode()), nil, &out)
+}
+
+// Restore makes a version the current content again (at its own path, or
+// at to).
+func (c *Client) Restore(ctx context.Context, space, versionID int64, to string) (*proto.FileEntry, error) {
+	var out proto.FileEntry
+	return &out, c.doJSON(ctx, "POST", fmt.Sprintf("/spaces/%d/restore", space), proto.RestoreRequest{VersionID: versionID, Path: to}, &out)
+}
+
 func (c *Client) Changes(ctx context.Context, space, since int64) (*proto.ChangesResponse, error) {
 	var out proto.ChangesResponse
 	return &out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/changes?since=%d&limit=1000", space, since), nil, &out)
@@ -314,22 +335,28 @@ type UploadInfo struct {
 	ContentMAC   string
 	CipherSHA256 string
 	KeyVersion   int64 // space key version that encrypted it
+	Reencrypt    bool  // same content under a new key: the server keeps no version of the old
 }
 
 // Upload sends encrypted content read from body.
+// Upload sends encrypted content. A body larger than ResumableThreshold
+// that is an io.ReaderAt (a file) goes in chunks that survive a dropped
+// connection.
 func (c *Client) Upload(ctx context.Context, space int64, info UploadInfo, body io.Reader) (*proto.FileEntry, error) {
-	q := url.Values{"path": {info.Path}, "base_version": {strconv.FormatInt(info.BaseVersion, 10)}}
-	req, err := c.newRequest(ctx, "PUT", fmt.Sprintf("/spaces/%d/files?%s", space, q.Encode()), &countReader{body, c.Counter, true})
+	if ra, ok := body.(io.ReaderAt); ok && info.CipherSize > ResumableThreshold {
+		e, err := c.uploadResumable(ctx, space, info, ra)
+		if s := StatusOf(err); s != http.StatusNotFound && s != http.StatusMethodNotAllowed {
+			return e, err
+		}
+		// A server without resumable uploads: send it whole.
+		body = io.NewSectionReader(ra, 0, info.CipherSize)
+	}
+	req, err := c.uploadRequest(ctx, "PUT", fmt.Sprintf("/spaces/%d/files", space), info, &countReader{body, c.Counter, true, &c.upLimit})
 	if err != nil {
 		return nil, err
 	}
 	req.ContentLength = info.CipherSize
 	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set(proto.HeaderPlainSize, strconv.FormatInt(info.PlainSize, 10))
-	req.Header.Set(proto.HeaderMTime, strconv.FormatInt(info.MTime, 10))
-	req.Header.Set(proto.HeaderContentMAC, info.ContentMAC)
-	req.Header.Set(proto.HeaderCipherSHA256, info.CipherSHA256)
-	req.Header.Set(proto.HeaderKeyVersion, strconv.FormatInt(max(info.KeyVersion, 1), 10))
 	resp, err := c.send(req)
 	if err != nil {
 		return nil, err
@@ -337,6 +364,93 @@ func (c *Client) Upload(ctx context.Context, space int64, info UploadInfo, body 
 	defer resp.Body.Close()
 	var out proto.FileEntry
 	return &out, json.NewDecoder(resp.Body).Decode(&out)
+}
+
+// uploadRequest makes a request that declares an upload, by path, base
+// version and headers.
+func (c *Client) uploadRequest(ctx context.Context, method, path string, info UploadInfo, body io.Reader) (*http.Request, error) {
+	q := url.Values{"path": {info.Path}, "base_version": {strconv.FormatInt(info.BaseVersion, 10)}}
+	req, err := c.newRequest(ctx, method, path+"?"+q.Encode(), body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(proto.HeaderPlainSize, strconv.FormatInt(info.PlainSize, 10))
+	req.Header.Set(proto.HeaderMTime, strconv.FormatInt(info.MTime, 10))
+	req.Header.Set(proto.HeaderContentMAC, info.ContentMAC)
+	req.Header.Set(proto.HeaderCipherSHA256, info.CipherSHA256)
+	req.Header.Set(proto.HeaderKeyVersion, strconv.FormatInt(max(info.KeyVersion, 1), 10))
+	if info.Reencrypt {
+		req.Header.Set(proto.HeaderReencrypt, "1")
+	}
+	return req, nil
+}
+
+// Resumable uploads: content above ResumableThreshold goes in chunks of
+// ChunkSize; after a failed chunk the client asks how much arrived and
+// carries on from there.
+var (
+	ResumableThreshold int64 = 8 << 20
+	ChunkSize          int64 = 4 << 20
+	chunkRetries             = 8
+)
+
+func (c *Client) uploadResumable(ctx context.Context, space int64, info UploadInfo, body io.ReaderAt) (*proto.FileEntry, error) {
+	base := fmt.Sprintf("/spaces/%d/uploads", space)
+	req, err := c.uploadRequest(ctx, "POST", base, info, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.send(req)
+	if err != nil {
+		return nil, err
+	}
+	var st proto.UploadStatus
+	err = json.NewDecoder(resp.Body).Decode(&st)
+	resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	sess := base + "/" + st.ID
+	offset, failures := int64(0), 0
+	for offset < info.CipherSize {
+		n := min(ChunkSize, info.CipherSize-offset)
+		err := c.uploadChunk(ctx, sess, offset, io.NewSectionReader(body, offset, n), n, &st)
+		if err == nil {
+			offset, failures = st.Received, 0
+			continue
+		}
+		if !IsTransient(err) && StatusOf(err) != http.StatusRequestedRangeNotSatisfiable {
+			return nil, err
+		}
+		if failures++; failures > chunkRetries {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Duration(min(1<<failures, 30)) * time.Second / 2):
+		}
+		if err := c.doJSON(ctx, "GET", sess, nil, &st); err == nil {
+			offset = st.Received
+		}
+	}
+	var out proto.FileEntry
+	return &out, c.doJSON(ctx, "POST", sess+"/commit", nil, &out)
+}
+
+func (c *Client) uploadChunk(ctx context.Context, sess string, offset int64, r io.Reader, n int64, st *proto.UploadStatus) error {
+	req, err := c.newRequest(ctx, "PUT", sess+"?offset="+strconv.FormatInt(offset, 10), &countReader{r, c.Counter, true, &c.upLimit})
+	if err != nil {
+		return err
+	}
+	req.ContentLength = n
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := c.send(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return json.NewDecoder(resp.Body).Decode(st)
 }
 
 // Download opens the encrypted content of a file version. The caller must
@@ -350,7 +464,7 @@ func (c *Client) Download(ctx context.Context, space, fileID, version int64) (io
 	if err != nil {
 		return nil, err
 	}
-	return &countReadCloser{countReader{resp.Body, c.Counter, false}, resp.Body}, nil
+	return &countReadCloser{countReader{resp.Body, c.Counter, false, &c.downLimit}, resp.Body}, nil
 }
 
 func (c *Client) Delete(ctx context.Context, space int64, path string, baseVersion int64) error {
@@ -400,13 +514,15 @@ func (c *Client) Events(ctx context.Context) (<-chan proto.Event, error) {
 }
 
 type countReader struct {
-	r  io.Reader
-	c  Counter
-	up bool
+	r   io.Reader
+	c   Counter
+	up  bool
+	lim *rateLimit
 }
 
 func (r *countReader) Read(p []byte) (int, error) {
-	n, err := r.r.Read(p)
+	n, err := r.r.Read(p[:r.lim.chunk(len(p))])
+	r.lim.wait(n)
 	if r.c != nil && n > 0 {
 		if r.up {
 			r.c.AddUp(int64(n))

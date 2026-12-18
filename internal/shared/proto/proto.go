@@ -18,6 +18,7 @@ const (
 	HeaderMTime        = "X-Gocd-Mtime"       // unix milliseconds
 	HeaderVersion      = "X-Gocd-Version"     // client build, dd-mm-yy.nn
 	HeaderKeyVersion   = "X-Gocd-Key-Version" // version of the space key that encrypted an upload
+	HeaderReencrypt    = "X-Gocd-Reencrypt"   // "1": the upload re-encrypts the current content (no version is kept)
 )
 
 // ClientUpdate is the client installer a server offers for an OS
@@ -68,8 +69,16 @@ type Keys struct {
 	WrappedMasterKey []byte           `json:"wrapped_master_key,omitempty"`
 	SpaceKeys        map[int64][]byte `json:"space_keys,omitempty"` // space id -> current space key, wrapped by the master key
 
+	// The master key wrapped by the recovery key (optional), and the user's
+	// key pair for sharing: others seal space keys to PublicKey.
+	RecoverySalt             []byte `json:"recovery_salt,omitempty"`
+	RecoveryWrappedMasterKey []byte `json:"recovery_wrapped_master_key,omitempty"`
+	PublicKey                []byte `json:"public_key,omitempty"`
+	WrappedPrivateKey        []byte `json:"wrapped_private_key,omitempty"` // by the master key
+
 	// Sent by the server only (PUT /keys ignores them).
 	SpaceKeyVersions map[int64]map[int64][]byte `json:"space_key_versions,omitempty"` // space id -> version -> wrapped key
+	SealedSpaceKeys  map[int64]map[int64][]byte `json:"sealed_space_keys,omitempty"`  // as above, sealed to PublicKey (shared with the user)
 	CurrentVersions  map[int64]int64            `json:"current_versions,omitempty"`   // space id -> version new uploads use
 	OldFiles         map[int64]int64            `json:"old_files,omitempty"`          // space id -> live files under an older version
 	Epoch            int64                      `json:"epoch"`                        // changes whenever the passphrase or keys change
@@ -85,6 +94,10 @@ type KeyChange struct {
 	WrappedMasterKey []byte                     `json:"wrapped_master_key"`
 	SpaceKeys        map[int64]map[int64][]byte `json:"space_keys"`       // space id -> version -> wrapped key
 	CurrentVersions  map[int64]int64            `json:"current_versions"` // space id -> version new uploads use
+
+	WrappedPrivateKey        []byte `json:"wrapped_private_key,omitempty"` // the same private key, wrapped by the new master key
+	RecoverySalt             []byte `json:"recovery_salt,omitempty"`       // a new recovery key; none clears it
+	RecoveryWrappedMasterKey []byte `json:"recovery_wrapped_master_key,omitempty"`
 }
 
 // FileEntry is the server's view of one path in a space.
@@ -101,6 +114,63 @@ type FileEntry struct {
 	ContentMAC   string `json:"content_mac,omitempty"`
 	CipherSHA256 string `json:"cipher_sha256,omitempty"`
 	KeyVersion   int64  `json:"key_version,omitempty"` // space key version that encrypted the content (0 means 1)
+}
+
+// FileVersion is an earlier content of a file, or a deleted file in the
+// trash (Deleted). Restoring it makes it the current content again.
+type FileVersion struct {
+	ID         int64  `json:"id"`
+	Path       string `json:"path"`
+	Version    int64  `json:"version"`
+	Size       int64  `json:"size"`
+	MTime      int64  `json:"mtime"`       // unix ms
+	ReplacedAt int64  `json:"replaced_at"` // unix ms: when it was replaced or deleted
+	Deleted    bool   `json:"deleted"`
+	Device     string `json:"device,omitempty"` // that wrote this content
+}
+
+// CreateShareRequest makes a shared folder (POST /shares). WrappedKey is its
+// new space key, wrapped by the owner's master key.
+type CreateShareRequest struct {
+	Name       string `json:"name"`
+	WrappedKey []byte `json:"wrapped_key"`
+}
+
+// PublicKey is what GET /users/{name}/public-key returns.
+type PublicKey struct {
+	Key []byte `json:"key"`
+}
+
+// Member is a user with access to a space (GET /spaces/{sid}/members).
+type Member struct {
+	UserID   int64  `json:"user_id"`
+	Username string `json:"username"`
+	Role     string `json:"role"` // owner | editor | viewer
+}
+
+// AddMemberRequest shares a folder with a user, or changes a member's role
+// (POST /spaces/{sid}/members, owner only). SealedKeys holds every version
+// of the space key, sealed to the user's public key.
+type AddMemberRequest struct {
+	Username   string           `json:"username"`
+	Role       string           `json:"role"` // editor | viewer
+	SealedKeys map[int64][]byte `json:"sealed_keys,omitempty"`
+}
+
+// UploadStatus describes a resumable upload session: POST
+// /spaces/{sid}/uploads starts one (with the headers of a plain upload),
+// PUT .../uploads/{id}?offset=N appends a chunk, GET reports how much
+// arrived and POST .../uploads/{id}/commit finishes it.
+type UploadStatus struct {
+	ID       string `json:"id"`
+	Received int64  `json:"received"`
+}
+
+// RestoreRequest restores a version (POST /spaces/{sid}/restore), at its
+// own path unless Path is set.
+type RestoreRequest struct {
+	VersionID int64  `json:"version_id"`
+	Path      string `json:"path,omitempty"`
 }
 
 type ChangesResponse struct {
@@ -127,7 +197,7 @@ type MoveResponse struct {
 
 // Event is pushed over the WebSocket when a space changes.
 type Event struct {
-	Type    string `json:"type"` // "changed"
+	Type    string `json:"type"` // "changed" (a space), or "spaces" (the list of the user's spaces)
 	SpaceID int64  `json:"space_id"`
 	Seq     int64  `json:"seq"`
 }

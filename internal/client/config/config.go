@@ -23,6 +23,14 @@ type Config struct {
 	AutoUpdate      bool   `json:"auto_update"` // Windows: install new versions; Linux: say when one is available
 	Paused          bool   `json:"paused"`
 
+	UploadLimitKBps   int      `json:"upload_limit_kbps,omitempty"`   // 0 = unlimited
+	DownloadLimitKBps int      `json:"download_limit_kbps,omitempty"` // 0 = unlimited
+	Excluded          []string `json:"excluded,omitempty"`            // top-level folders not synced here (selective sync)
+
+	// MustChangePassphrase is set after signing in with the recovery key:
+	// the user has to choose a new passphrase.
+	MustChangePassphrase bool `json:"must_change_passphrase,omitempty"`
+
 	dir string
 }
 
@@ -95,6 +103,13 @@ type Secrets struct {
 	Keys     map[int64]map[int64][]byte `json:"keys"`
 	Current  map[int64]int64            `json:"current"`
 	KeyEpoch int64                      `json:"key_epoch"`
+
+	// Master is the unwrapped master key and WrappedMaster the server's
+	// wrapped copy it came from (a different one means the passphrase changed
+	// and Master is stale). PrivateKey opens space keys others shared.
+	Master        []byte `json:"master,omitempty"`
+	WrappedMaster []byte `json:"wrapped_master,omitempty"`
+	PrivateKey    []byte `json:"private_key,omitempty"`
 
 	// SpaceKeys is how versions before key versions stored the (version 1)
 	// keys; read once and converted.

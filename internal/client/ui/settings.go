@@ -24,7 +24,7 @@ func (a *App) showSettings() {
 		w.RequestFocus()
 		return
 	}
-	a.window("settings", "Settings – Go-CloudDrive", fyne.NewSize(560, 460), func(w fyne.Window) {
+	a.window("settings", "Settings – Go-CloudDrive", fyne.NewSize(600, 500), func(w fyne.Window) {
 		a.buildSettings(w)
 	})
 }
@@ -46,6 +46,7 @@ func (a *App) buildSettings(w fyne.Window) {
 	upSel.SetSelected(strconv.Itoa(cfg.UploadWorkers))
 	downSel := widget.NewSelect(counts, nil)
 	downSel.SetSelected(strconv.Itoa(cfg.DownloadWorkers))
+	upLimit, downLimit := limitEntry(cfg.UploadLimitKBps), limitEntry(cfg.DownloadLimitKBps)
 	autostart := widget.NewCheck("Start Go-CloudDrive when I sign in to this computer", nil)
 	autostart.SetChecked(platform.AutoStartEnabled())
 	updates := widget.NewCheck("Tell me when a new version is available", nil)
@@ -58,14 +59,18 @@ func (a *App) buildSettings(w fyne.Window) {
 	msg.Wrapping = fyne.TextWrapWord
 
 	folderItem := widget.NewFormItem("Sync folder", container.NewBorder(nil, nil, nil, browse, folder))
+	foldersBtn := widget.NewButton("Choose folders…", a.showChooseFolders)
 	folderItem.HintText = "This folder is your Go-CloudDrive mount point."
 	if cloudfiles.Supported {
 		folderItem.HintText = "Shown as Go-CloudDrive in Explorer, with sync status icons."
 	}
 	form := widget.NewForm(
 		folderItem,
+		widget.NewFormItem("Synced folders", container.NewHBox(foldersBtn)),
 		widget.NewFormItem("Parallel uploads", upSel),
 		widget.NewFormItem("Parallel downloads", downSel),
+		widget.NewFormItem("Upload limit (KB/s)", upLimit),
+		widget.NewFormItem("Download limit (KB/s)", downLimit),
 		widget.NewFormItem("", autostart),
 		widget.NewFormItem("", updates),
 	)
@@ -78,6 +83,13 @@ func (a *App) buildSettings(w fyne.Window) {
 		}
 		up, _ := strconv.Atoi(upSel.Selected)
 		down, _ := strconv.Atoi(downSel.Selected)
+		upKB, err1 := parseLimit(upLimit.Text)
+		downKB, err2 := parseLimit(downLimit.Text)
+		if err1 != nil || err2 != nil {
+			msg.SetText("Speed limits must be whole numbers of KB/s; leave empty or 0 for no limit.")
+			return
+		}
+		cfg.UploadLimitKBps, cfg.DownloadLimitKBps = upKB, downKB
 		restart := newDir != cfg.SyncDir || up != cfg.UploadWorkers || down != cfg.DownloadWorkers
 		cfg.SyncDir, cfg.UploadWorkers, cfg.DownloadWorkers = newDir, up, down
 		cfg.AutoStart = autostart.Checked
@@ -86,6 +98,7 @@ func (a *App) buildSettings(w fyne.Window) {
 			msg.SetText("Could not save: " + err.Error())
 			return
 		}
+		a.c.ApplyLimits()
 		if err := platform.SetAutoStart(autostart.Checked); err != nil {
 			msg.SetText("Could not change start at login: " + err.Error())
 		}
@@ -101,10 +114,35 @@ func (a *App) buildSettings(w fyne.Window) {
 		}()
 	})
 	save.Importance = widget.HighImportance
-	passBtn := widget.NewButton("Change encryption passphrase…", func() { a.showChangePassphrase("", false) })
+	passBtn := widget.NewButton("Change passphrase…", func() { a.showChangePassphrase("", false) })
+	recoveryBtn := widget.NewButton("New recovery key…", func() {
+		a.confirm("New recovery key", "Create a new recovery key? The previous one stops working.", a.createRecoveryKey)
+	})
 	note := widget.NewLabel("Changing the sync folder starts a fresh sync into the new folder; the old folder is left as it is.")
 	note.Wrapping = fyne.TextWrapWord
 	w.SetContent(container.NewPadded(container.NewVBox(form, note, msg,
-		container.NewHBox(passBtn, layoutSpacer(), widget.NewButton("Close", func() { a.visible["settings"] = false; w.Hide() }), save))))
-	fitHeight(w, 560)
+		container.NewHBox(passBtn, recoveryBtn, layoutSpacer(), widget.NewButton("Close", func() { a.visible["settings"] = false; w.Hide() }), save))))
+	fitHeight(w, 600)
+}
+
+// limitEntry edits a speed limit in KB/s; empty means none.
+func limitEntry(kbps int) *widget.Entry {
+	e := widget.NewEntry()
+	e.SetPlaceHolder("no limit")
+	if kbps > 0 {
+		e.SetText(strconv.Itoa(kbps))
+	}
+	return e
+}
+
+func parseLimit(s string) (int, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("bad limit %q", s)
+	}
+	return n, nil
 }

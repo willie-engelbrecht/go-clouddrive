@@ -21,16 +21,18 @@ type User struct {
 	UsedBytes    int64 // filled by ListUsers
 	FileCount    int64 // filled by ListUsers
 	DeviceCount  int64 // filled by ListUsers
+	HasRecovery  bool
 	OldKeyFiles  int64 // filled by ListUsers: files still waiting to be re-encrypted
 	KeyChange    string
 	passwordHash sql.NullString
 }
 
-const userCols = `id, username, role, disabled, read_only, quota_bytes, wrapped_master_key IS NOT NULL, created_at, password_hash, key_change_requested`
+const userCols = `id, username, role, disabled, read_only, quota_bytes, wrapped_master_key IS NOT NULL, created_at, password_hash, key_change_requested,
+	recovery_wrapped_master_key IS NOT NULL`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash, &u.KeyChange)
+	err := row.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash, &u.KeyChange, &u.HasRecovery)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -88,7 +90,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
 	for rows.Next() {
 		u := &User{}
 		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash,
-			&u.KeyChange, &u.UsedBytes, &u.FileCount, &u.DeviceCount, &u.OldKeyFiles); err != nil {
+			&u.KeyChange, &u.HasRecovery, &u.UsedBytes, &u.FileCount, &u.DeviceCount, &u.OldKeyFiles); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -108,8 +110,7 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, role string, disabled,
 // tokens, devices and sessions. Their blobs are marked for garbage collection.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE blobs b JOIN files f ON f.blob_id=b.id JOIN spaces sp ON sp.id=f.space_id
-			SET b.deleted_at=NOW(3) WHERE sp.owner_user_id=?`, id); err != nil {
+		if err := releaseOwnedBlobs(ctx, tx, id); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=?`, id)
@@ -117,15 +118,37 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	})
 }
 
+// releaseOwnedBlobs marks every blob of the user's spaces, current or kept
+// as a version, for garbage collection.
+func releaseOwnedBlobs(ctx context.Context, tx *sql.Tx, userID int64) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE blobs b JOIN files f ON f.blob_id=b.id JOIN spaces sp ON sp.id=f.space_id
+		SET b.deleted_at=NOW(3) WHERE sp.owner_user_id=?`, userID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE blobs b JOIN file_versions v ON v.blob_id=b.id JOIN spaces sp ON sp.id=v.space_id
+		SET b.deleted_at=NOW(3) WHERE sp.owner_user_id=?`, userID)
+	return err
+}
+
 // ResetKeys forgets a user's encryption keys and deletes all their files.
 // Used when the passphrase is lost: the data cannot be decrypted any more.
 func (s *Store) ResetKeys(ctx context.Context, id int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE blobs b JOIN files f ON f.blob_id=b.id JOIN spaces sp ON sp.id=f.space_id
-			SET b.deleted_at=NOW(3) WHERE sp.owner_user_id=?`, id); err != nil {
+		if err := releaseOwnedBlobs(ctx, tx, id); err != nil {
+			return err
+		}
+		// Shared folders cannot outlive the keys: the user's own go (their
+		// files are released above), and they leave those of others.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM spaces WHERE owner_user_id=? AND kind='shared'`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE user_id=? AND role<>'owner'`, id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE f FROM files f JOIN spaces sp ON sp.id=f.space_id WHERE sp.owner_user_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE v FROM file_versions v JOIN spaces sp ON sp.id=v.space_id WHERE sp.owner_user_id=?`, id); err != nil {
 			return err
 		}
 		// Bump the seq so devices notice; they will see an empty space.
@@ -145,7 +168,8 @@ func (s *Store) ResetKeys(ctx context.Context, id int64) error {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE users SET key_salt=NULL, wrapped_master_key=NULL, key_epoch=key_epoch+1,
-			key_change_requested='' WHERE id=?`, id)
+			key_change_requested='', recovery_salt=NULL, recovery_wrapped_master_key=NULL, public_key=NULL,
+			wrapped_private_key=NULL WHERE id=?`, id)
 		return err
 	})
 }

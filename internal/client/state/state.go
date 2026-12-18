@@ -152,6 +152,25 @@ func (d *DB) Under(space int64, path string) map[string]Entry {
 	return out
 }
 
+// TopDirs returns the indexed folders at the top of a space.
+func (d *DB) TopDirs(space int64) []string {
+	var out []string
+	d.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(idxBucket(space))
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(k, v []byte) error {
+			var e Entry
+			if !bytes.Contains(k, []byte("/")) && json.Unmarshal(v, &e) == nil && e.IsDir {
+				out = append(out, string(k))
+			}
+			return nil
+		})
+	})
+	return out
+}
+
 // Count returns the number of indexed entries of a space.
 func (d *DB) Count(space int64) (files, dirs int) {
 	for _, e := range d.Under(space, "") {

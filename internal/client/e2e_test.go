@@ -30,6 +30,10 @@ type autoPrompt struct{ pass string }
 func (p autoPrompt) TrustCertificate(string) bool          { return true }
 func (p autoPrompt) NewPassphrase() (string, error)        { return p.pass, nil }
 func (p autoPrompt) Passphrase(retry bool) (string, error) { return p.pass, nil }
+func (p autoPrompt) ShowRecoveryKey(key string)            { lastRecoveryKey = key }
+
+// lastRecoveryKey is the recovery key last shown to a test client.
+var lastRecoveryKey string
 
 func startServer(t *testing.T) (*server.Server, string) {
 	envFile := os.Getenv("GOCD_TEST_ENV")
@@ -63,6 +67,15 @@ func startServer(t *testing.T) (*server.Server, string) {
 }
 
 func newClient(t *testing.T, srv *server.Server, url, name string) (*core.Client, string) {
+	c, dir, err := signIn(t, srv, url, "e2e", name, autoPrompt{"e2e passphrase"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, dir
+}
+
+// signIn starts a client for user signed in with prompt's answers.
+func signIn(t *testing.T, srv *server.Server, url, user, name string, prompt core.Prompter) (*core.Client, string, error) {
 	t.Setenv("GOCD_NO_KEYRING", "1")
 	dir := t.TempDir()
 	syncDir := filepath.Join(dir, "sync")
@@ -83,19 +96,19 @@ func newClient(t *testing.T, srv *server.Server, url, name string) (*core.Client
 		t.Fatal(err)
 	}
 	c.Cfg.SyncDir = syncDir
-	u, err := srv.Store.GetUserByName(context.Background(), "e2e")
+	t.Cleanup(c.Close)
+	u, err := srv.Store.GetUserByName(context.Background(), user)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tok, _ := srv.Store.CreateToken(context.Background(), u.ID, name)
-	if err := c.Login(context.Background(), url, "e2e", tok, autoPrompt{"e2e passphrase"}); err != nil {
-		t.Fatal(err)
+	if err := c.Login(context.Background(), url, user, tok, prompt); err != nil {
+		return nil, "", err
 	}
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(c.Close)
-	return c, syncDir
+	return c, syncDir, nil
 }
 
 func snapshot(root string) map[string]string {

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"go-clouddrive/internal/server/backup"
 	"go-clouddrive/internal/server/db"
 	"go-clouddrive/internal/server/metrics"
 	"go-clouddrive/internal/server/storage"
@@ -38,6 +39,7 @@ type Admin struct {
 	Metrics   *metrics.Metrics
 	SecureTLS bool // set the Secure flag on cookies
 	Install   Install
+	Backups   *backup.Backups // nil when backups are off
 	pages     map[string]*template.Template
 	login     *template.Template
 }
@@ -129,6 +131,8 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/devices/{id}/revoke", a.auth(a.revokeDevice))
 	mux.HandleFunc("GET /admin/volumes", a.auth(a.volumes))
 	mux.HandleFunc("POST /admin/volumes", a.auth(a.createVolume))
+	mux.HandleFunc("POST /admin/backups", a.auth(a.backupNow))
+	mux.HandleFunc("GET /admin/backups/{name}", a.auth(a.downloadBackup))
 	mux.HandleFunc("POST /admin/volumes/{id}", a.auth(a.updateVolume))
 	mux.HandleFunc("POST /admin/volumes/{id}/delete", a.auth(a.deleteVolume))
 	mux.HandleFunc("GET /admin/transfers", a.auth(a.transfers))
@@ -646,14 +650,51 @@ func (a *Admin) volumes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	out := make([]volumeView, len(vs))
+	out := volumesPage{Volumes: make([]volumeView, len(vs))}
 	for i, v := range vs {
-		out[i] = volumeView{Volume: v, Free: storage.VolumeFree(v)}
+		out.Volumes[i] = volumeView{Volume: v, Free: storage.VolumeFree(v)}
 		if err := storage.CheckVolume(v.Path); err != nil {
-			out[i].Problem = err.Error()
+			out.Volumes[i].Problem = err.Error()
+		}
+	}
+	if a.Backups != nil {
+		out.BackupDir, out.BackupKeep = a.Backups.Dir, a.Backups.Keep
+		if out.Backups, err = a.Backups.List(); err != nil {
+			out.BackupErr = err.Error()
 		}
 	}
 	a.render(w, r, "volumes", "Volumes", out)
+}
+
+type volumesPage struct {
+	Volumes    []volumeView
+	Backups    []backup.Info
+	BackupDir  string // "" when backups are off
+	BackupKeep int
+	BackupErr  string
+}
+
+func (a *Admin) backupNow(w http.ResponseWriter, r *http.Request) {
+	if a.Backups == nil {
+		back(w, r, "/admin/volumes", errors.New("backups are turned off (BACKUP_DIR is empty)"), "")
+		return
+	}
+	info, err := a.Backups.Now(r.Context())
+	back(w, r, "/admin/volumes", err, "Backup written: "+info.Name)
+}
+
+func (a *Admin) downloadBackup(w http.ResponseWriter, r *http.Request) {
+	p := ""
+	if a.Backups != nil {
+		p = a.Backups.Path(r.PathValue("name"))
+	}
+	if p == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+r.PathValue("name")+`"`)
+	http.ServeFile(w, r, p)
 }
 
 func (a *Admin) createVolume(w http.ResponseWriter, r *http.Request) {

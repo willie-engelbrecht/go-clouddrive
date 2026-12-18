@@ -30,7 +30,7 @@ func (a *App) showChangePassphrase(reason string, reencrypt bool) {
 	w.SetCloseIntercept(closeWin)
 
 	text := "Choose a new passphrase. You do not need the old one: this computer already holds your keys. " +
-		"Your other computers will ask for the new passphrase when they need it."
+		"Your other computers will ask for the new passphrase when they need it. You also get a new recovery key."
 	if reason != "" {
 		text = reason + "\n\n" + text
 	}
@@ -66,7 +66,9 @@ func (a *App) showChangePassphrase(reason string, reencrypt bool) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			err := a.c.ChangePassphrase(ctx, newPass, re)
+			p := &windowPrompter{a: a, text: "Enter your current encryption passphrase once to finish the change."}
+			recovery, err := a.c.ChangePassphrase(ctx, p, newPass, re)
+			p.close()
 			fyne.Do(func() {
 				change.Enable()
 				progress.Hide()
@@ -80,6 +82,7 @@ func (a *App) showChangePassphrase(reason string, reencrypt bool) {
 					done = "Your files are being re-encrypted in the background. " + done
 				}
 				a.notify("Encryption passphrase changed", done)
+				a.showRecoveryKey(recovery, "Your passphrase changed, so you have a new recovery key. The old one no longer works.")
 			})
 		}()
 	})
@@ -103,6 +106,7 @@ func (a *App) keysLoop() {
 	// After the user cancels the unlock prompt, or was shown the
 	// administrator's request, they are left alone for an hour.
 	var cancelledAt, requestedAt time.Time
+	suggested := false // a recovery key, once per run
 	for {
 		time.Sleep(30 * time.Second)
 		if !a.c.LoggedIn() || time.Since(cancelledAt) < time.Hour {
@@ -122,6 +126,22 @@ func (a *App) keysLoop() {
 			}
 			continue
 		}
+		if a.c.Cfg.MustChangePassphrase && time.Since(requestedAt) > time.Hour {
+			requestedAt = time.Now()
+			fyne.Do(func() {
+				a.showChangePassphrase("You signed in with your recovery key. Choose a new passphrase.", false)
+			})
+			continue
+		}
+		if !suggested {
+			suggested = true
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			has, err := a.c.HasRecoveryKey(ctx)
+			cancel()
+			if err == nil && !has {
+				fyne.Do(a.suggestRecoveryKey)
+			}
+		}
 		if req != "" && time.Since(requestedAt) > time.Hour {
 			requestedAt = time.Now()
 			fyne.Do(func() {
@@ -137,10 +157,14 @@ type windowPrompter struct {
 	a     *App
 	w     fyne.Window
 	asked bool
+	text  string // why the passphrase is needed; a default if empty
 }
 
 func (p *windowPrompter) TrustCertificate(string) bool   { return false }
 func (p *windowPrompter) NewPassphrase() (string, error) { return "", errCancelled }
+func (p *windowPrompter) ShowRecoveryKey(key string) {
+	fyne.Do(func() { p.a.showRecoveryKey(key, "") })
+}
 
 func (p *windowPrompter) Passphrase(retry bool) (string, error) {
 	p.asked = true
@@ -150,7 +174,12 @@ func (p *windowPrompter) Passphrase(retry bool) (string, error) {
 			w := p.a.fyne.NewWindow("Unlock – Go-CloudDrive")
 			w.SetIcon(iconResource("app"))
 			w.Resize(fyne.NewSize(480, 260))
-			l := widget.NewLabel("Your encryption passphrase was changed on another computer.\nEnter the new one to keep syncing.")
+			text := p.text
+			if text == "" {
+				text = "Your encryption passphrase was changed on another computer.\nEnter the new one to keep syncing."
+			}
+			l := widget.NewLabel(text)
+			l.Wrapping = fyne.TextWrapWord
 			w.SetContent(container.NewPadded(l))
 			w.CenterOnScreen()
 			w.Show()
@@ -165,4 +194,64 @@ func (p *windowPrompter) close() {
 	if w := p.w; w != nil {
 		fyne.Do(w.Close)
 	}
+}
+
+// showRecoveryKey shows a new recovery key once, for the user to store.
+func (a *App) showRecoveryKey(key, intro string) {
+	a.showRecoveryKeyThen(key, intro, nil)
+}
+
+func (a *App) showRecoveryKeyThen(key, intro string, closed func()) {
+	w := a.fyne.NewWindow("Your recovery key – Go-CloudDrive")
+	w.SetIcon(iconResource("app"))
+	text := "Store this recovery key somewhere safe: print it, or keep it in a password manager. " +
+		"If you forget your passphrase, it is the only way to reach your files. " +
+		"Type it where the passphrase is asked. It is shown only now."
+	if intro != "" {
+		text = intro + "\n\n" + text
+	}
+	info := widget.NewLabel(text)
+	info.Wrapping = fyne.TextWrapWord
+	keyLabel := widget.NewLabelWithStyle(key, fyne.TextAlignCenter, fyne.TextStyle{Monospace: true, Bold: true})
+	keyLabel.Selectable = true
+	copyBtn := widget.NewButton("Copy", func() { a.fyne.Clipboard().SetContent(key) })
+	done := widget.NewButton("I have stored it", func() { w.Close() })
+	done.Importance = widget.HighImportance
+	w.SetOnClosed(func() {
+		if closed != nil {
+			closed()
+		}
+	})
+	w.SetContent(container.NewPadded(container.NewVBox(info, widget.NewSeparator(), keyLabel, widget.NewSeparator(),
+		container.NewHBox(copyBtn, layoutSpacer(), done))))
+	fitHeight(w, 520)
+	w.CenterOnScreen()
+	w.Show()
+}
+
+// suggestRecoveryKey offers to create a recovery key for an account that
+// has none.
+func (a *App) suggestRecoveryKey() {
+	a.confirm("Create recovery key", "Your account has no recovery key. Without one, a forgotten passphrase "+
+		"means your files are lost for good.\nCreate a recovery key now? (It also sets up sharing.)", a.createRecoveryKey)
+}
+
+// createRecoveryKey makes a new recovery key and shows it.
+func (a *App) createRecoveryKey() {
+	go func() {
+		p := &windowPrompter{a: a, text: "Enter your encryption passphrase to create a recovery key."}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		key, err := a.c.CreateRecoveryKey(ctx, p)
+		cancel()
+		p.close()
+		fyne.Do(func() {
+			if err != nil {
+				if !errors.Is(err, errCancelled) {
+					a.notify("Recovery key", err.Error())
+				}
+				return
+			}
+			a.showRecoveryKey(key, "")
+		})
+	}()
 }

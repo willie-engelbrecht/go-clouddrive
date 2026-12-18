@@ -24,7 +24,7 @@ const stableAfter = 2 * time.Second
 // push makes the server match the local state of o.path.
 func (e *Engine) push(o *op) error {
 	sp, rel := o.sp, o.path
-	if sp.readOnly || ignored(rel) {
+	if sp.readOnly || sp.skip(rel) {
 		return nil
 	}
 	l, exists, err := sp.stat(rel)
@@ -38,6 +38,9 @@ func (e *Engine) push(o *op) error {
 		return nil
 
 	case !exists: // deleted locally
+		if !sp.rootExists() {
+			return nil // the whole folder is gone: see ensureRoot
+		}
 		base := idx.Version
 		if idx.IsDir {
 			base = 0

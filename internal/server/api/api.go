@@ -49,6 +49,14 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"/spaces/{sid}/files/{fid}/content", a.auth(a.space(false, a.download)))
 	mux.HandleFunc("POST "+p+"/spaces/{sid}/mkdir", a.auth(a.space(true, a.mkdir)))
 	mux.HandleFunc("POST "+p+"/spaces/{sid}/move", a.auth(a.space(true, a.move)))
+	mux.HandleFunc("GET "+p+"/spaces/{sid}/versions", a.auth(a.space(false, a.versions)))
+	mux.HandleFunc("GET "+p+"/spaces/{sid}/trash", a.auth(a.space(false, a.trash)))
+	mux.HandleFunc("POST "+p+"/spaces/{sid}/restore", a.auth(a.space(true, a.restore)))
+	mux.HandleFunc("POST "+p+"/spaces/{sid}/uploads", a.auth(a.space(true, a.startUpload)))
+	mux.HandleFunc("GET "+p+"/spaces/{sid}/uploads/{id}", a.auth(a.space(true, a.uploadStatus)))
+	mux.HandleFunc("PUT "+p+"/spaces/{sid}/uploads/{id}", a.auth(a.space(true, a.uploadChunk)))
+	mux.HandleFunc("POST "+p+"/spaces/{sid}/uploads/{id}/commit", a.auth(a.space(true, a.commitUploadSession)))
+	a.sharingRoutes(mux, p)
 	mux.HandleFunc("GET "+p+"/ws", a.auth(a.ws))
 }
 
@@ -301,13 +309,15 @@ func (a *API) changes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (a *API) upload(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
+// uploadMeta reads what an upload declares: the path, base version and the
+// headers describing the encrypted content. It writes the error response
+// and returns false if they are bad or over quota.
+func (a *API) uploadMeta(w http.ResponseWriter, r *http.Request) (db.Upload, bool) {
 	s, sp := session(r), spaceOf(r)
 	p, err := queryPath(r, "path")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad path")
-		return
+		return db.Upload{}, false
 	}
 	base, _ := strconv.ParseInt(r.URL.Query().Get("base_version"), 10, 64)
 	plainSize, err1 := strconv.ParseInt(r.Header.Get(proto.HeaderPlainSize), 10, 64)
@@ -320,23 +330,35 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	if err1 != nil || err2 != nil || err3 != nil || keyVersion < 0 || len(sha) != 64 || len(mac) != 64 || plainSize < 0 {
 		writeErr(w, http.StatusBadRequest, "missing or bad upload headers")
-		return
-	}
-	cipherSize := gcrypto.CipherSize(plainSize)
-	if r.ContentLength != cipherSize {
-		writeErr(w, http.StatusBadRequest, "content length does not match encrypted size")
-		return
+		return db.Upload{}, false
 	}
 	if q := sp.Access.OwnerQuota; q > 0 {
 		used, err := a.Store.UsedBytes(r.Context(), sp.Access.OwnerID)
 		if err != nil {
 			writeDBErr(w, err)
-			return
+			return db.Upload{}, false
 		}
 		if used+plainSize > q {
 			writeErr(w, http.StatusInsufficientStorage, "quota exceeded")
-			return
+			return db.Upload{}, false
 		}
+	}
+	return db.Upload{SpaceID: sp.ID, UserID: s.UserID, DeviceID: s.DeviceID, Path: p, BaseVersion: base,
+		Size: plainSize, CipherSize: gcrypto.CipherSize(plainSize), MTime: mtime, ContentMAC: mac, CipherSHA256: sha,
+		KeyVersion: keyVersion, Reencrypt: r.Header.Get(proto.HeaderReencrypt) == "1"}, true
+}
+
+func (a *API) upload(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	s, sp := session(r), spaceOf(r)
+	u, ok := a.uploadMeta(w, r)
+	if !ok {
+		return
+	}
+	p, cipherSize, sha := u.Path, u.CipherSize, u.CipherSHA256
+	if r.ContentLength != cipherSize {
+		writeErr(w, http.StatusBadRequest, "content length does not match encrypted size")
+		return
 	}
 	release := a.Limiter.TryAcquire(s.UserID)
 	if release == nil {
@@ -374,11 +396,8 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "upload interrupted")
 		return
 	}
-	entry, seq, err := a.Store.CommitUpload(r.Context(), db.Upload{
-		SpaceID: sp.ID, UserID: s.UserID, DeviceID: s.DeviceID, Path: p, BaseVersion: base,
-		Size: plainSize, CipherSize: cipherSize, MTime: mtime, ContentMAC: mac, CipherSHA256: sha,
-		BlobID: blob.ID, VolumeID: vol.ID, KeyVersion: keyVersion,
-	})
+	u.BlobID, u.VolumeID = blob.ID, vol.ID
+	entry, seq, err := a.Store.CommitUpload(r.Context(), u)
 	if err != nil {
 		blob.Discard()
 		rec(false, cipherSize, err.Error())
@@ -387,6 +406,144 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Metrics.UploadDone(s.DeviceID)
 	rec(true, cipherSize, "")
+	a.Hub.Notify(sp.ID, seq)
+	writeJSON(w, http.StatusOK, entry)
+}
+
+// ---- resumable uploads ----
+
+func (a *API) startUpload(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.uploadMeta(w, r)
+	if !ok {
+		return
+	}
+	// Fail early on a conflict rather than after the whole file arrived;
+	// the commit checks again.
+	v, isDir, err := a.Store.FileVersionAt(r.Context(), u.SpaceID, u.Path)
+	if err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	if isDir || v != u.BaseVersion {
+		writeErr(w, http.StatusConflict, "file changed on the server")
+		return
+	}
+	vol, err := a.Storage.PickVolume(r.Context(), u.CipherSize)
+	if err != nil {
+		if errors.Is(err, storage.ErrNoVolume) {
+			writeErr(w, http.StatusInsufficientStorage, err.Error())
+			return
+		}
+		writeDBErr(w, err)
+		return
+	}
+	u.VolumeID = vol.ID
+	id := storage.NewUploadID()
+	if err := a.Store.CreateUploadSession(r.Context(), id, u); err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.UploadStatus{ID: id})
+}
+
+// uploadSession loads the session named in the URL and its partial file.
+func (a *API) uploadSession(w http.ResponseWriter, r *http.Request) (*db.UploadSession, string, bool) {
+	s, sp := session(r), spaceOf(r)
+	u, err := a.Store.GetUploadSession(r.Context(), r.PathValue("id"), s.UserID, sp.ID)
+	if err != nil {
+		writeDBErr(w, err)
+		return nil, "", false
+	}
+	vol, err := a.Store.GetVolume(r.Context(), u.VolumeID)
+	if err != nil {
+		writeDBErr(w, err)
+		return nil, "", false
+	}
+	return u, storage.PartPath(vol, u.ID), true
+}
+
+func (a *API) uploadStatus(w http.ResponseWriter, r *http.Request) {
+	u, part, ok := a.uploadSession(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.UploadStatus{ID: u.ID, Received: storage.PartSize(part)})
+}
+
+func (a *API) uploadChunk(w http.ResponseWriter, r *http.Request) {
+	s := session(r)
+	u, part, ok := a.uploadSession(w, r)
+	if !ok {
+		return
+	}
+	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	if err != nil || offset < 0 {
+		writeErr(w, http.StatusBadRequest, "bad offset")
+		return
+	}
+	release := a.Limiter.TryAcquire(s.UserID)
+	if release == nil {
+		w.Header().Set("Retry-After", "2")
+		writeErr(w, http.StatusTooManyRequests, "too many parallel transfers")
+		return
+	}
+	defer release()
+	defer a.Metrics.Active(s.DeviceID, true)()
+	n, err := storage.AppendPart(part, offset, a.Metrics.CountReader(s.DeviceID, r.Body), u.CipherSize)
+	if errors.Is(err, storage.ErrOffset) {
+		writeJSON(w, http.StatusRequestedRangeNotSatisfiable, proto.UploadStatus{ID: u.ID, Received: n})
+		return
+	}
+	if err != nil {
+		slog.Warn("upload chunk", "path", u.Path, "err", err)
+		writeErr(w, http.StatusBadRequest, "upload interrupted")
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.UploadStatus{ID: u.ID, Received: n})
+}
+
+func (a *API) commitUploadSession(w http.ResponseWriter, r *http.Request) {
+	s, sp := session(r), spaceOf(r)
+	u, part, ok := a.uploadSession(w, r)
+	if !ok {
+		return
+	}
+	rec := func(ok bool, msg string) {
+		a.Store.RecordTransfer(context.WithoutCancel(r.Context()), db.Transfer{UserID: s.UserID,
+			DeviceID: sql.NullInt64{Int64: s.DeviceID, Valid: true}, Direction: "up", Path: u.Path, Bytes: u.CipherSize,
+			DurationMS: time.Since(u.CreatedAt).Milliseconds(), OK: ok, Error: msg})
+	}
+	if got := storage.PartSize(part); got != u.CipherSize {
+		writeJSON(w, http.StatusRequestedRangeNotSatisfiable, proto.UploadStatus{ID: u.ID, Received: got})
+		return
+	}
+	vol, err := a.Store.GetVolume(r.Context(), u.VolumeID)
+	if err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	blob, err := a.Storage.AdoptPart(vol, part, u.CipherSize, u.CipherSHA256)
+	if err != nil {
+		a.Store.DeleteUploadSession(r.Context(), u.ID)
+		rec(false, err.Error())
+		if errors.Is(err, storage.ErrHashMismatch) {
+			writeErr(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeDBErr(w, err)
+		return
+	}
+	a.Store.DeleteUploadSession(r.Context(), u.ID)
+	u.BlobID = blob.ID
+	entry, seq, err := a.Store.CommitUpload(r.Context(), u.Upload)
+	if err != nil {
+		blob.Discard()
+		rec(false, err.Error())
+		writeDBErr(w, err)
+		return
+	}
+	a.Metrics.UploadDone(s.DeviceID)
+	rec(true, "")
 	a.Hub.Notify(sp.ID, seq)
 	writeJSON(w, http.StatusOK, entry)
 }
@@ -520,7 +677,7 @@ func (a *API) ws(w http.ResponseWriter, r *http.Request) {
 		ids[i] = sp.ID
 	}
 	ch := make(chan proto.Event, 16)
-	a.Hub.Subscribe(ids, ch)
+	a.Hub.Subscribe(append(ids, userTopic(s.UserID)), ch)
 	defer a.Hub.Unsubscribe(ch)
 	a.Store.TouchDevice(ctx, s.DeviceID, ClientIP(r), clientVersion(r))
 
@@ -551,4 +708,57 @@ func (a *API) ws(w http.ResponseWriter, r *http.Request) {
 			a.Store.SetDeviceLatency(ctx, s.DeviceID, float64(rtt.Microseconds())/1000)
 		}
 	}
+}
+
+// ---- versions and trash ----
+
+func (a *API) versions(w http.ResponseWriter, r *http.Request) {
+	p, err := queryPath(r, "path")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad path")
+		return
+	}
+	out, err := a.Store.Versions(r.Context(), spaceOf(r).ID, p)
+	if err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) trash(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 5000 {
+		limit = 1000
+	}
+	out, err := a.Store.Trash(r.Context(), spaceOf(r).ID, r.URL.Query().Get("q"), limit)
+	if err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) restore(w http.ResponseWriter, r *http.Request) {
+	s, sp := session(r), spaceOf(r)
+	var req proto.RestoreRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	to := ""
+	if req.Path != "" {
+		var err error
+		if to, err = proto.CleanPath(req.Path); err != nil || to == "" {
+			writeErr(w, http.StatusBadRequest, "bad path")
+			return
+		}
+	}
+	entry, seq, err := a.Store.Restore(r.Context(), sp.ID, s.UserID, s.DeviceID, req.VersionID, to)
+	if err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	a.Hub.Notify(sp.ID, seq)
+	writeJSON(w, http.StatusOK, entry)
 }
