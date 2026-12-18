@@ -11,7 +11,7 @@
   <form method="post" action="/admin/tokens" class="row">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label>User<select name="user_id">{{range .Data.Users}}<option value="{{.ID}}" {{if eq .ID $.Data.SelectedUser}}selected{{end}}>{{.Username}}</option>{{end}}</select></label>
-    <label>Name<input name="name" placeholder="e.g. Laptop" required maxlength="100"></label>
+    <label>Name<input name="name" placeholder="e.g. Laptop" required maxlength="100" {{if .Data.SelectedUser}}autofocus{{end}}></label>
     <button type="submit">Generate token</button>
   </form>
 </div>

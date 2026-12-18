@@ -36,6 +36,7 @@ type Admin struct {
 	Store     *db.Store
 	Metrics   *metrics.Metrics
 	SecureTLS bool // set the Secure flag on cookies
+	Install   Install
 	pages     map[string]*template.Template
 	login     *template.Template
 }
@@ -45,6 +46,7 @@ type Page struct {
 	Title, Nav      string
 	Admin, CSRF     string
 	Flash, FlashErr string
+	TokenFor        int64 // set after creating a user: the flash links to the Tokens page
 	Data            any
 }
 
@@ -71,9 +73,9 @@ var funcs = template.FuncMap{
 	},
 }
 
-func New(store *db.Store, m *metrics.Metrics, secure bool) (*Admin, error) {
-	a := &Admin{Store: store, Metrics: m, SecureTLS: secure, pages: map[string]*template.Template{}}
-	for _, name := range []string{"dashboard", "users", "tokens", "devices", "volumes", "files", "transfers"} {
+func New(store *db.Store, m *metrics.Metrics, secure bool, inst Install) (*Admin, error) {
+	a := &Admin{Store: store, Metrics: m, SecureTLS: secure, Install: inst, pages: map[string]*template.Template{}}
+	for _, name := range []string{"dashboard", "users", "tokens", "devices", "volumes", "files", "transfers", "install"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -114,6 +116,8 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/volumes/{id}/delete", a.auth(a.deleteVolume))
 	mux.HandleFunc("GET /admin/files", a.auth(a.files))
 	mux.HandleFunc("GET /admin/transfers", a.auth(a.transfers))
+	mux.HandleFunc("GET /admin/install", a.auth(a.installPage))
+	a.Install.Register(mux)
 }
 
 func cacheFor(h http.Handler) http.Handler {
@@ -209,6 +213,7 @@ func (a *Admin) render(w http.ResponseWriter, r *http.Request, name, title strin
 	ac := current(r)
 	p := Page{Title: title, Nav: name, Admin: ac.user.Username, CSRF: ac.session.CSRF, Data: data,
 		Flash: r.URL.Query().Get("ok"), FlashErr: r.URL.Query().Get("err")}
+	p.TokenFor, _ = strconv.ParseInt(r.URL.Query().Get("new_user"), 10, 64)
 	if name == "dashboard" {
 		p.Nav = "dash"
 	}
@@ -411,7 +416,7 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request) {
 		back(w, r, "/admin/users", err, "")
 		return
 	}
-	back(w, r, "/admin/users", nil, fmt.Sprintf("User %s created. Generate a token so they can sign in.", name))
+	back(w, r, fmt.Sprintf("/admin/users?new_user=%d", u.ID), nil, fmt.Sprintf("User %s created.", name))
 }
 
 func (a *Admin) updateUser(w http.ResponseWriter, r *http.Request) {

@@ -7,10 +7,25 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocd-server ./cmd/server
 
+# Client installers served at /downloads/ (Windows exe and Fedora RPM).
+FROM registry.fedoraproject.org/fedora:45 AS clients
+RUN dnf install -y --setopt=install_weak_deps=False golang gcc mingw64-gcc rpm-build \
+      libX11-devel libXcursor-devel libXrandr-devel libXinerama-devel libXi-devel libXxf86vm-devel \
+      mesa-libGL-devel libxkbcommon-devel wayland-devel && dnf clean all
+ENV GOPROXY=https://proxy.golang.org,direct GOTOOLCHAIN=local
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/root/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    bash deploy/build-clients.sh /out/clients
+
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/gocd-server /usr/local/bin/gocd-server
+COPY --from=clients /out/clients /usr/share/gocd/clients
 ENV LISTEN_ADDR=:8443 \
-    DEFAULT_VOLUME_PATH=/data/vol1
+    DEFAULT_VOLUME_PATH=/data/vol1 \
+    CLIENTS_DIR=/usr/share/gocd/clients
 VOLUME ["/data"]
 EXPOSE 8443
 USER nonroot:nonroot

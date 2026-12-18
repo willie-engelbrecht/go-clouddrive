@@ -85,6 +85,10 @@ form.inline { display: inline; }
 .flash { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; border: 1px solid; }
 .flash.ok { background: color-mix(in srgb, var(--good) 12%, var(--surface-1)); border-color: var(--good); }
 .flash.err { background: color-mix(in srgb, var(--critical) 12%, var(--surface-1)); border-color: var(--critical); }
+.flash a { font-weight: 600; text-decoration: underline; }
+.cmd { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0 12px; }
+.cmd pre { flex: 1; margin: 0; padding: 10px 12px; background: var(--brand-100); border-radius: 8px;
+  font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
 .secret { font-family: ui-monospace, Consolas, monospace; font-size: 15px; padding: 10px 12px; background: var(--brand-100);
   border-radius: 8px; user-select: all; word-break: break-all; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; border: 1px solid var(--border); color: var(--text-secondary); }

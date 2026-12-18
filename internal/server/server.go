@@ -41,7 +41,12 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 	m := metrics.New()
 	mux := http.NewServeMux()
 	(&api.API{Store: store, Storage: st, Metrics: m, Hub: api.NewHub(), Limiter: api.NewLimiter(cfg.MaxTransfersPerUser)}).Register(mux)
-	adm, err := admin.New(store, m, cfg.TLSCert != "")
+	inst, err := admin.NewInstall(cfg.ClientsDir, cfg.PublicURL, cfg.TLSCert)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	adm, err := admin.New(store, m, cfg.TLSCert != "", inst)
 	if err != nil {
 		store.Close()
 		return nil, err

@@ -1,0 +1,39 @@
+{{define "content"}}
+{{with .Data}}
+{{if .Missing}}<div class="flash err">Some installers are missing from <span class="mono">{{.ClientsDir}}</span>. The container image includes them; outside a container, build them with <span class="mono">deploy/build-clients.sh</span>.</div>{{end}}
+{{if .Local}}<div class="flash err">The commands below use <span class="mono">{{.Base}}</span>, which other computers cannot reach. Set <span class="mono">PUBLIC_URL</span> in <span class="mono">.env</span> to the address they use (for example <span class="mono">https://cloud.example.com:8443</span>) and restart the server.</div>{{end}}
+<div class="card">
+  <h2>Fedora / RHEL</h2>
+  <p>Run in a terminal on the new computer. It downloads the RPM and installs it with <span class="mono">dnf</span> (asks for your sudo password).</p>
+  <div class="cmd"><pre id="c-linux">{{.Linux}}</pre><button type="button" data-copy="c-linux">Copy</button></div>
+</div>
+<div class="card">
+  <h2>Windows</h2>
+  <p>Run in <strong>PowerShell</strong> on the new computer. It installs for the current user in <span class="mono">%LOCALAPPDATA%\Programs\GoCloudDrive</span>, adds a Start menu entry and starts the client. No admin rights needed.</p>
+  <div class="cmd"><pre id="c-winps">{{.WinPS}}</pre><button type="button" data-copy="c-winps">Copy</button></div>
+  <p class="muted">From a Command Prompt instead:</p>
+  <div class="cmd"><pre id="c-wincmd">{{.WinCmd}}</pre><button type="button" data-copy="c-wincmd">Copy</button></div>
+</div>
+<div class="card">
+  <h2>After installing</h2>
+  <p>Open the client from its tray icon, choose <strong>Sign in…</strong> and enter the server <span class="mono">{{.Base}}</span>, the username and a <a href="/admin/tokens">token</a>.
+  {{with .Fingerprint}}The client asks you to trust the server's certificate: only accept it if it shows this fingerprint:</p>
+  <div class="secret">{{.}}</div>{{else}}</p>{{end}}
+</div>
+<div class="card">
+  <h2>Downloads</h2>
+  <table>
+    <thead><tr><th>Platform</th><th>File</th><th class="num">Size</th><th>Built</th></tr></thead>
+    <tbody>
+    {{range .Files}}
+    <tr><td>{{.Label}}</td>
+      <td>{{if .Missing}}<span class="mono">{{.Name}}</span> <span class="badge bad">missing</span>{{else}}<a class="mono" href="/downloads/{{.Name}}">{{.Name}}</a>{{end}}</td>
+      <td class="num">{{if not .Missing}}{{bytes .Size}}{{end}}</td><td>{{if not .Missing}}{{datetime .Modified}}{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="muted">The downloads and install scripts need no sign-in. The commands pin this server's public key, so curl refuses an impostor even though the certificate is self-signed.</p>
+</div>
+{{end}}
+<script src="/static/install.js"></script>
+{{end}}

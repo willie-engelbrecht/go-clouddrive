@@ -25,6 +25,8 @@ type Config struct {
 
 	DefaultVolumePath   string
 	MaxTransfersPerUser int
+
+	ClientsDir string // client installers served at /downloads/
 }
 
 // Load reads envFile (ignored if missing) and then the process environment.
@@ -49,6 +51,7 @@ func Load(envFile string) (*Config, error) {
 		TLSKey:              get("TLS_KEY", ""),
 		DefaultVolumePath:   get("DEFAULT_VOLUME_PATH", "./data/vol1"),
 		MaxTransfersPerUser: 8,
+		ClientsDir:          get("CLIENTS_DIR", "dist/clients"),
 	}
 	if v := os.Getenv("MAX_TRANSFERS_PER_USER"); v != "" {
 		n, err := strconv.Atoi(v)

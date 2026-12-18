@@ -44,6 +44,7 @@ create tables in `DB_NAME` (migrations run at start-up), and to create and drop
 | `TLS_CERT`, `TLS_KEY` | PEM files; empty = plain HTTP (testing only) |
 | `DEFAULT_VOLUME_PATH` | first storage volume, created if no volume exists |
 | `MAX_TRANSFERS_PER_USER` | parallel transfers per user before the server answers 429 |
+| `CLIENTS_DIR` | folder with the client installers (default `dist/clients`; the container sets its own) |
 
 ### Run in a container (podman)
 
@@ -79,8 +80,39 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 - **Users** – create, disable, set read-only, set quota, reset keys, delete.
 - **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
 - **Devices**, **Volumes**, **Files** (metadata only) and **Transfers**.
+- **Install clients** – copy-and-paste commands that download and install the
+  client on a new computer (see below).
 
 ## Client
+
+### Install from the server
+
+The container image contains the Windows client (`gocd.exe`) and a Fedora RPM.
+The server offers them at `/downloads/`, with install scripts at `/install.sh` and
+`/install.ps1`. Downloads need no sign-in. The **Install clients** page shows the
+exact commands for your server. For a server with a self-signed certificate
+they look like this:
+
+```sh
+# Fedora / RHEL
+curl -fsSL -k --pinnedpubkey sha256//<pin> 'https://cloud.example.com:8443/install.sh' | sh
+```
+
+```powershell
+# Windows (PowerShell)
+curl.exe -fsSL -k --pinnedpubkey sha256//<pin> -o "$env:TEMP\gocd-install.ps1" "https://cloud.example.com:8443/install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\gocd-install.ps1"
+```
+
+`--pinnedpubkey` makes curl accept only this server's key, so `-k` does not
+turn off verification. The Fedora script installs the RPM with `dnf`, which
+adds the app to the menu. The Windows script installs into
+`%LOCALAPPDATA%\Programs\GoCloudDrive` (no admin rights), adds a Start menu
+entry and starts the client. Run the same command again to update. Set
+`PUBLIC_URL` to the address other computers use, or the commands will point at
+`localhost`.
+
+Outside a container, build the installers on Fedora with
+`deploy/build-clients.sh` (the script lists the packages it needs).
 
 ### Build
 
@@ -107,7 +139,7 @@ go-winres simply --icon ../../assets/icon.ico --manifest gui --product-name Go-C
 
 ```sh
 sudo dnf install golang gcc libX11-devel libXcursor-devel libXrandr-devel \
-  libXinerama-devel libXi-devel libXxf86vm-devel mesa-libGL-devel
+  libXinerama-devel libXi-devel libXxf86vm-devel mesa-libGL-devel libxkbcommon-devel wayland-devel
 go build -o bin/gocd ./cmd/client
 ```
 

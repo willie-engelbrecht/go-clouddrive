@@ -438,11 +438,15 @@ func TestAdminUI(t *testing.T) {
 	if !bytes.Contains(body, []byte("User dave created")) {
 		t.Fatalf("create user failed: %s", body)
 	}
-	for _, p := range []string{"/admin/tokens", "/admin/devices", "/admin/volumes", "/admin/files", "/admin/transfers", "/admin/api/metrics?range=24h", "/static/favicon.svg"} {
+	if !regexp.MustCompile(`<a href="/admin/tokens\?user=\d+">Generate a token</a>`).Match(body) {
+		t.Errorf("no token link after creating a user: %s", body)
+	}
+	for _, p := range []string{"/admin/install", "/admin/tokens", "/admin/devices", "/admin/volumes", "/admin/files", "/admin/transfers", "/admin/api/metrics?range=24h", "/static/favicon.svg"} {
 		resp, _ := hc.Get(hs.URL + p)
 		resp.Body.Close()
 		if resp.StatusCode != 200 {
 			t.Errorf("%s: status %d", p, resp.StatusCode)
 		}
 	}
+
 }

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Go-CloudDrive
+Comment=Keep your files in sync
+Exec=gocd
+Icon=go-clouddrive
+Terminal=false
+Categories=Network;FileTransfer;

@@ -21,6 +21,7 @@
       <a href="/admin/volumes" {{if eq .Nav "volumes"}}class="on"{{end}}>Volumes</a>
       <a href="/admin/files" {{if eq .Nav "files"}}class="on"{{end}}>Files</a>
       <a href="/admin/transfers" {{if eq .Nav "transfers"}}class="on"{{end}}>Transfers</a>
+      <a href="/admin/install" {{if eq .Nav "install"}}class="on"{{end}}>Install clients</a>
     </nav>
     <form method="post" action="/admin/logout">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -30,7 +31,7 @@
   </aside>
   <main>
     <h1>{{.Title}}</h1>
-    {{with .Flash}}<div class="flash ok">{{.}}</div>{{end}}
+    {{with .Flash}}<div class="flash ok">{{.}}{{with $.TokenFor}} <a href="/admin/tokens?user={{.}}">Generate a token</a> so they can sign in.{{end}}</div>{{end}}
     {{with .FlashErr}}<div class="flash err">{{.}}</div>{{end}}
     {{template "content" .}}
   </main>

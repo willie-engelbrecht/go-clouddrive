@@ -1,0 +1,206 @@
+package admin
+
+import (
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"text/template"
+	"time"
+)
+
+// Client installers. The files come from ClientsDir (see
+// deploy/build-clients.sh). The downloads and install scripts are public: a
+// new computer fetches them with curl before it has an account.
+
+type clientFile struct{ Name, Label string }
+
+var clientFiles = []clientFile{
+	{"gocd.exe", "Windows (64-bit)"},
+	{"go-clouddrive.x86_64.rpm", "Fedora / RHEL (x86_64)"},
+}
+
+// Install describes where the installers are and how curl can trust the server.
+type Install struct {
+	ClientsDir  string
+	PublicURL   string
+	Pin         string // base64 SHA-256 of the TLS public key, for curl --pinnedpubkey; "" without TLS
+	Fingerprint string // hex SHA-256 of the TLS certificate, as the client shows it
+}
+
+// NewInstall reads the TLS certificate (if any) to compute its pins.
+func NewInstall(clientsDir, publicURL, certFile string) (Install, error) {
+	in := Install{ClientsDir: clientsDir, PublicURL: strings.TrimRight(publicURL, "/")}
+	if certFile == "" {
+		return in, nil
+	}
+	b, err := os.ReadFile(certFile)
+	if err != nil {
+		return in, err
+	}
+	blk, _ := pem.Decode(b)
+	if blk == nil {
+		return in, errors.New(certFile + ": no PEM certificate")
+	}
+	cert, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		return in, fmt.Errorf("%s: %w", certFile, err)
+	}
+	pk := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	fp := sha256.Sum256(cert.Raw)
+	in.Pin, in.Fingerprint = base64.StdEncoding.EncodeToString(pk[:]), hex.EncodeToString(fp[:])
+	return in, nil
+}
+
+func (in Install) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /downloads/{name}", in.download)
+	mux.HandleFunc("GET /install.sh", in.script(installSh))
+	mux.HandleFunc("GET /install.ps1", in.script(installPs1))
+}
+
+func (in Install) download(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	for _, f := range clientFiles {
+		if f.Name == name && in.ClientsDir != "" {
+			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+			http.ServeFile(w, r, filepath.Join(in.ClientsDir, name))
+			return
+		}
+	}
+	http.NotFound(w, r)
+}
+
+// curlTLS returns the curl options that make it trust this server: the public
+// key pin replaces CA validation, which a self-signed certificate would fail.
+func (in Install) curlTLS() string {
+	if in.Pin == "" {
+		return ""
+	}
+	return "-k --pinnedpubkey sha256//" + in.Pin
+}
+
+var hostRe = regexp.MustCompile(`^[A-Za-z0-9.\-\[\]:]+$`)
+
+// requestBase is the server address the way this client reached it.
+func (in Install) requestBase(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if !hostRe.MatchString(r.Host) {
+		return in.PublicURL
+	}
+	return scheme + "://" + r.Host
+}
+
+func (in Install) script(t *template.Template) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		t.Execute(w, map[string]string{"Base": in.requestBase(r), "CurlTLS": in.curlTLS()})
+	}
+}
+
+var installSh = template.Must(template.New("sh").Parse(`#!/bin/sh
+# Go-CloudDrive client installer for Fedora and other RPM-based Linux (x86_64).
+set -eu
+BASE='{{.Base}}'
+if [ "$(uname -m)" != x86_64 ]; then
+  echo "Go-CloudDrive: only x86_64 is available, this computer is $(uname -m)" >&2
+  exit 1
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo "Downloading Go-CloudDrive from $BASE ..."
+curl -fsSL {{.CurlTLS}} -o "$tmp/go-clouddrive.x86_64.rpm" "$BASE/downloads/go-clouddrive.x86_64.rpm"
+chmod 755 "$tmp"
+SUDO=sudo
+[ "$(id -u)" -eq 0 ] && SUDO=
+$SUDO dnf install -y "$tmp/go-clouddrive.x86_64.rpm"
+echo
+echo "Go-CloudDrive is installed. Start it from the applications menu (or run: gocd &)"
+echo "and sign in with server $BASE and the username and token from your administrator."
+`))
+
+var installPs1 = template.Must(template.New("ps1").Parse(`# Go-CloudDrive client installer for Windows. Installs for the current user; no admin rights needed.
+$ErrorActionPreference = 'Stop'
+$base = '{{.Base}}'
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\GoCloudDrive'
+$exe = Join-Path $dir 'gocd.exe'
+New-Item -ItemType Directory -Force $dir | Out-Null
+Write-Host "Downloading Go-CloudDrive from $base ..."
+curl.exe -fsSL {{.CurlTLS}} -o "$exe.new" "$base/downloads/gocd.exe"
+if ($LASTEXITCODE -ne 0) { throw "download failed (curl exit code $LASTEXITCODE)" }
+# Replace a running copy (an update).
+Get-Process gocd -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
+Start-Sleep -Milliseconds 500
+Move-Item -Force "$exe.new" $exe
+$lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Go-CloudDrive.lnk'
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$s.TargetPath = $exe
+$s.Save()
+Start-Process $exe
+Write-Host "Go-CloudDrive is installed in $dir and is starting."
+Write-Host "Use its tray icon to sign in with server $base and the username and token from your administrator."
+`))
+
+type fileView struct {
+	clientFile
+	Size     int64
+	Modified time.Time
+	Missing  bool
+}
+
+func (a *Admin) installPage(w http.ResponseWriter, r *http.Request) {
+	in := a.Install
+	base := in.PublicURL
+	if base == "" {
+		base = in.requestBase(r)
+	}
+	var files []fileView
+	missing := false
+	for _, f := range clientFiles {
+		v := fileView{clientFile: f}
+		if st, err := os.Stat(filepath.Join(in.ClientsDir, f.Name)); err == nil && in.ClientsDir != "" {
+			v.Size, v.Modified = st.Size(), st.ModTime()
+		} else {
+			v.Missing, missing = true, true
+		}
+		files = append(files, v)
+	}
+	local := false
+	if u, err := url.Parse(base); err == nil {
+		h := u.Hostname()
+		local = h == "localhost" || strings.HasPrefix(h, "127.") || h == "::1"
+	}
+	tls := in.curlTLS()
+	if tls != "" {
+		tls += " "
+	}
+	var fp []string
+	for i := 0; i < len(in.Fingerprint); i += 16 {
+		fp = append(fp, strings.ToUpper(in.Fingerprint[i:min(i+16, len(in.Fingerprint))]))
+	}
+	a.render(w, r, "install", "Install clients", map[string]any{
+		"Base":        base,
+		"Local":       local,
+		"Files":       files,
+		"Missing":     missing,
+		"ClientsDir":  in.ClientsDir,
+		"Fingerprint": strings.Join(fp, " "),
+		"Linux":       fmt.Sprintf("curl -fsSL %s'%s/install.sh' | sh", tls, base),
+		"WinPS": fmt.Sprintf(`curl.exe -fsSL %s-o "$env:TEMP\gocd-install.ps1" "%s/install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\gocd-install.ps1"`,
+			tls, base),
+		"WinCmd": fmt.Sprintf(`curl.exe -fsSL %s-o "%%TEMP%%\gocd-install.ps1" "%s/install.ps1" && powershell -NoProfile -ExecutionPolicy Bypass -File "%%TEMP%%\gocd-install.ps1"`,
+			tls, base),
+	})
+}
