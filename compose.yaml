@@ -1,11 +1,15 @@
 # Go-CloudDrive server for podman-compose (or docker compose).
 #
 #   cp .env.example .env      # MySQL credentials, admin account, PUBLIC_URL
+#   # data folder, owned by the container user (uid 65532), once:
+#   sudo mkdir -p /opt/go-clouddrive/data
+#   sudo chown $USER: /opt/go-clouddrive/data && podman unshare chown 65532:65532 /opt/go-clouddrive/data   # rootless
+#   # or, when running podman as root:  sudo chown 65532:65532 /opt/go-clouddrive/data
 #   podman-compose up -d --build
 #
-# The admin UI is then at https://<this host>:8443/admin/ (GOCD_PORT changes
-# the host port). Data and the generated certificate live in the
-# "gocd-data" volume.
+# The admin UI is then at https://<this host>:8443/admin/. GOCD_PORT changes
+# the host port and GOCD_DATA_DIR the data folder (file blobs in vol1/, the
+# TLS certificate in tls/).
 services:
   gocd-server:
     build:
@@ -23,7 +27,7 @@ services:
     ports:
       - "${GOCD_PORT:-8443}:8443"
     volumes:
-      - gocd-data:/data
+      - ${GOCD_DATA_DIR:-/opt/go-clouddrive/data}:/data:Z
     healthcheck:
       test: ["CMD", "/usr/local/bin/gocd-server", "-healthcheck", "-env", ""]
       interval: 30s
@@ -31,6 +35,3 @@ services:
       start_period: 60s
       retries: 3
     restart: unless-stopped
-
-volumes:
-  gocd-data:

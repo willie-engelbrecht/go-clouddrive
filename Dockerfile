@@ -27,7 +27,8 @@ FROM docker.io/library/debian:latest
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates openssl \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 65532 --user-group --home-dir /data --shell /usr/sbin/nologin gocd \
+ && groupadd --gid 65532 gocd \
+ && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /data --shell /usr/sbin/nologin gocd \
  && mkdir -p /data && chown gocd:gocd /data
 COPY --from=build /out/gocd-server /usr/local/bin/gocd-server
 COPY --from=clients /out/clients /usr/share/gocd/clients

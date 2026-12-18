@@ -73,6 +73,13 @@ client installers. `compose.yaml` runs it. On the host:
 git clone https://github.com/willie-engelbrecht/go-clouddrive.git
 cd go-clouddrive
 cp .env.example .env        # MySQL, admin account, PUBLIC_URL=https://<this host>:8443
+
+# Data folder, owned by the container's user (uid 65532). Rootless podman:
+sudo mkdir -p /opt/go-clouddrive/data
+sudo chown "$USER": /opt/go-clouddrive/data
+podman unshare chown 65532:65532 /opt/go-clouddrive/data
+# (podman as root instead: sudo chown 65532:65532 /opt/go-clouddrive/data)
+
 podman-compose up -d --build
 ```
 
@@ -81,11 +88,14 @@ podman-compose up -d --build
 - The server listens on port 8443. Set `GOCD_PORT` to publish a different host
   port. Open the port in the host firewall
   (`sudo firewall-cmd --add-port=8443/tcp --permanent && sudo firewall-cmd --reload`).
-- Data, blobs and the TLS certificate live in the named volume `gocd-data`.
+- Data lives in `/opt/go-clouddrive/data` on the host. Set `GOCD_DATA_DIR`
+  to use another folder, which needs the same ownership. Encrypted file blobs
+  are in `vol1/` and the TLS certificate in `tls/`. To read the folder as a
+  rootless user, use `podman unshare ls …`.
 - On first start the container creates a self-signed certificate for
   `localhost`, the host in `PUBLIC_URL`, and any names or addresses in
   `TLS_HOSTS` (comma-separated). To use your own certificate, put
-  `server.crt` and `server.key` in the volume's `tls/` folder before the first
+  `server.crt` and `server.key` in the data folder's `tls/` before the first
   start.
 - `DB_HOST` must be reachable from inside the container. For a MySQL server
   on the same host, use the host's IP or `host.containers.internal`, not
