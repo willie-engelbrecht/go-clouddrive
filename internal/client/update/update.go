@@ -96,6 +96,7 @@ func Replace(exe, newFile string, args []string, marker string, wait time.Durati
 	}
 	err := startAndWait(exe, args, marker, wait)
 	if err == nil {
+		refreshIcon(exe)
 		return nil
 	}
 	// Roll back. The failed program may need a moment to release its file.
