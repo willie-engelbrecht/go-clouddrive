@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -41,14 +42,17 @@ func (a *App) showHistory() {
 	var all, records []state.Record // records: the rows shown, filtered by the search box
 	headers := []string{"Time", "", "File", "Size", "Speed", "Duration", "Result"}
 	// File (column 2) takes the width the others leave; Result fits its
-	// longest text (see fitColumns).
-	widths := []float32{120, 22, 0, 70, 80, 65, 0}
+	// longest text (see fitColumns). The others fit the longest they show.
+	widths := []float32{textWidth("2006-01-02 15:04:05", false), 18, 0,
+		textWidth("1023.9 MB", false), textWidth("1023.9 MB/s", false), textWidth("59m59.999s", false), 0}
 
 	table := widget.NewTable(
 		func() (int, int) { return len(records), len(headers) },
-		func() fyne.CanvasObject { return widget.NewLabel("") },
+		func() fyne.CanvasObject { return container.New(cellLayout{}, widget.NewLabel(""), widget.NewIcon(nil)) },
 		func(id widget.TableCellID, o fyne.CanvasObject) {
-			l := o.(*widget.Label)
+			cell := o.(*fyne.Container).Objects
+			l, arrow := cell[0].(*widget.Label), cell[1].(*widget.Icon)
+			arrow.Hidden = id.Col != 1
 			r := records[id.Row]
 			l.Importance = widget.MediumImportance
 			l.Alignment = fyne.TextAlignLeading
@@ -57,13 +61,11 @@ func (a *App) showHistory() {
 			case 0:
 				l.SetText(r.Time.Local().Format("2006-01-02 15:04:05"))
 			case 1:
-				l.Alignment = fyne.TextAlignCenter
+				l.SetText("")
 				if r.Up {
-					l.Importance = widget.HighImportance // blue
-					l.SetText("↑")
+					arrow.SetResource(arrowUp)
 				} else {
-					l.Importance = widget.WarningImportance // orange
-					l.SetText("↓")
+					arrow.SetResource(arrowDown)
 				}
 			case 2:
 				l.SetText(r.Path)
@@ -91,11 +93,11 @@ func (a *App) showHistory() {
 		})
 	table.ShowHeaderRow = true
 	table.CreateHeader = func() fyne.CanvasObject {
-		return widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		return container.New(cellLayout{}, widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
 	}
 	table.UpdateHeader = func(id widget.TableCellID, o fyne.CanvasObject) {
 		if id.Col >= 0 {
-			o.(*widget.Label).SetText(headers[id.Col])
+			o.(*fyne.Container).Objects[0].(*widget.Label).SetText(headers[id.Col])
 		}
 	}
 	fit := &fitColumns{table: table, widths: widths}
@@ -143,7 +145,7 @@ func (a *App) showHistory() {
 		filter()
 	}
 
-	a.window("history", "Transfer history – Go-CloudDrive", fyne.NewSize(1100, 560), func(w fyne.Window) {
+	a.window("history", "Transfer history – Go-CloudDrive", fyne.NewSize(1140, 560), func(w fyne.Window) {
 		refresh := widget.NewButton("Refresh", load)
 		clear := widget.NewButton("Clear history", func() {
 			a.confirm("Clear history", "Delete the transfer history on this computer?", func() {
@@ -155,7 +157,7 @@ func (a *App) showHistory() {
 			container.NewPadded(container.NewVBox(
 				container.NewBorder(nil, nil, nil, container.NewHBox(refresh, clear), search),
 				summary)),
-			nil, nil, nil, container.New(fit, table)), smallText{})
+			nil, nil, nil, container.NewThemeOverride(container.New(fit, table), tableText{})), smallText{})
 		w.SetContent(small)
 		small.Refresh() // also covers the table's header cells, made at the first layout
 	})
@@ -174,6 +176,30 @@ func (a *App) showHistory() {
 	}()
 }
 
+// Thick arrows: the font has none in bold. Blue for upload, orange for
+// download.
+var (
+	arrowUp = theme.NewColoredResource(fyne.NewStaticResource("arrow-up.svg",
+		[]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000" d="M12 1 L22 12 H15.5 V23 H8.5 V12 H2 Z"/></svg>`)), theme.ColorNamePrimary)
+	arrowDown = theme.NewColoredResource(fyne.NewStaticResource("arrow-down.svg",
+		[]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000" d="M12 23 L2 12 H8.5 V1 H15.5 V12 H22 Z"/></svg>`)), theme.ColorNameWarning)
+)
+
+// cellLayout makes a table cell just as high as its text.
+type cellLayout struct{}
+
+func (cellLayout) MinSize([]fyne.CanvasObject) fyne.Size {
+	return fyne.NewSize(0, fyne.MeasureText("Ag", tableText{}.Size(theme.SizeNameText), fyne.TextStyle{}).Height)
+}
+
+func (cellLayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	for i, o := range objs {
+		in := float32(i) * 2 // the arrow (second) stays clear of the lines
+		o.Move(fyne.NewPos(0, in))
+		o.Resize(size.SubtractWidthHeight(0, 2*in))
+	}
+}
+
 func resultText(r state.Record) string {
 	if r.OK {
 		return "✓ Verified"
@@ -184,17 +210,21 @@ func resultText(r state.Record) string {
 // resultWidth is the width the Result column needs for its longest text,
 // capped so a long error does not squeeze the file names.
 func resultWidth(records []state.Record) float32 {
-	size := smallText{}.Size(theme.SizeNameText)
-	w := fyne.MeasureText("Result", size, fyne.TextStyle{Bold: true}).Width
+	w := textWidth("Result", true)
 	seen := map[string]bool{}
 	for _, r := range records {
 		t := resultText(r)
 		if !seen[t] {
 			seen[t] = true
-			w = max(w, fyne.MeasureText(t, size, fyne.TextStyle{}).Width)
+			w = max(w, textWidth(t, false))
 		}
 	}
-	return min(w+2*theme.InnerPadding()+2*theme.Padding(), 320)
+	return min(w, 280)
+}
+
+// textWidth is the width of a table cell that shows s in full.
+func textWidth(s string, bold bool) float32 {
+	return float32(math.Ceil(float64(fyne.MeasureText(s, tableText{}.Size(theme.SizeNameText), fyne.TextStyle{Bold: bold}).Width))) + 1
 }
 
 // fitColumns lays out the history table over the full width: the File

@@ -68,9 +68,19 @@ type smallText struct{ blueTheme }
 
 func (t smallText) Size(n fyne.ThemeSizeName) float32 {
 	if n == theme.SizeNameText {
-		return 10 // default 14
+		return 11 // default 14
 	}
 	return t.blueTheme.Size(n)
+}
+
+// tableText is smallText without padding around the text of table cells.
+type tableText struct{ smallText }
+
+func (t tableText) Size(n fyne.ThemeSizeName) float32 {
+	if n == theme.SizeNameInnerPadding {
+		return 0
+	}
+	return t.smallText.Size(n)
 }
 
 // fitHeight makes a window exactly as tall as its content at the given
