@@ -130,6 +130,8 @@ form.inline { display: inline; }
 .settings label > span { font-size: 12px; }
 .settings ol { margin: 0; padding-left: 20px; }
 .settings [hidden] { display: none; }
+.settings.wide { max-width: 1100px; }
+.settings-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px 40px; width: 100%; align-items: start; }
 
 /* Transfers page */
 .xfer-bar { justify-content: space-between; align-items: center; margin-bottom: 10px; }

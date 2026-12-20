@@ -336,6 +336,22 @@ func (c *Client) Stop() {
 	c.stop()
 }
 
+// restart stops and starts syncing as one step: callers of Start, Stop or
+// running wait for it instead of seeing syncing stopped in between.
+func (c *Client) restart() error {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	c.stop()
+	return c.start()
+}
+
+// running reports whether syncing runs, after any restart under way.
+func (c *Client) running() bool {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	return c.Status().Started
+}
+
 func (c *Client) stop() {
 	c.mu.Lock()
 	e := c.engine

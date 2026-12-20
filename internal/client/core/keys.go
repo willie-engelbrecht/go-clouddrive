@@ -281,8 +281,7 @@ func (c *Client) replaceSecrets(sec *config.Secrets) error {
 	c.secrets = sec
 	c.mu.Unlock()
 	if running {
-		c.Stop()
-		return c.Start()
+		return c.restart()
 	}
 	return nil
 }

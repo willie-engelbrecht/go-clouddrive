@@ -59,8 +59,7 @@ func (c *Client) refreshSpaces() {
 	c.mu.Unlock()
 	c.saveSpaces(spaces)
 	if running {
-		c.Stop()
-		if err := c.Start(); err != nil {
+		if err := c.restart(); err != nil {
 			c.Log.Error("restart sync", "err", err)
 		}
 	}

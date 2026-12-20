@@ -81,10 +81,9 @@ func TestVaultRestore(t *testing.T) {
 		return false
 	})
 	// The new vault restarts syncing; unlocking waits for that.
-	eventually(t, "the restored vault unlocks with the current password", func() bool {
-		_, err := c.UnlockVault(ctx, nil, restored.ID, pw2)
-		return err == nil
-	})
+	if _, err := c.UnlockVault(ctx, nil, restored.ID, pw2); err != nil {
+		t.Fatal(err)
+	}
 	restored = vaultByID(t, c, restored.ID)
 	eventually(t, "the restored files are there", func() bool { return fmt.Sprint(snapshot(restored.Folder)) == fmt.Sprint(before) })
 

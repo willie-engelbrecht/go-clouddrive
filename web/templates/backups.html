@@ -38,8 +38,10 @@
 </div>
 <div class="card">
   <h2>Cloud backup settings</h2>
-  <form method="post" action="/admin/backups/s3" class="settings" id="s3form">
+  <form method="post" action="/admin/backups/s3" class="settings wide" id="s3form">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="settings-cols">
+    <div class="settings">
     <label>Storage provider<select name="provider">
       <option value="b2" {{if .Data.B2}}selected{{end}}>Backblaze B2 (first 10 GB free)</option>
       <option value="other" {{if not .Data.B2}}selected{{end}}>Other S3-compatible storage</option></select></label>
@@ -58,6 +60,8 @@
     <label>Application key (secret)<input name="secret_key" type="password" maxlength="200" autocomplete="new-password" {{if .Data.Saved}}placeholder="unchanged"{{else}}required{{end}}></label>
     <label>Backup key<input name="backup_key" maxlength="64" autocomplete="off" class="mono" value="{{if not .Data.Saved}}{{$s.BackupKey}}{{end}}" placeholder="{{if .Data.Saved}}unchanged{{else}}leave empty to have one made{{end}}">
       <span>Encrypts the backups. Leave this empty{{if not .Data.Saved}} and a key is made for you{{end}}. Enter one only to go on with the backups of another server, for example after restoring it here.</span></label>
+    </div>
+    <div class="settings">
     <label>When to back up<select name="schedule">
       <option value="daily" {{if and $s.Enabled (eq $s.Schedule "daily")}}selected{{end}}>Daily, at a set time</option>
       <option value="continuous" {{if and $s.Enabled (eq $s.Schedule "continuous")}}selected{{end}}>Continuously: within minutes of every change</option>
@@ -67,6 +71,8 @@
     <label>Days to keep<input name="keep" type="number" min="1" max="365" required value="{{$s.Keep}}">
       <span>The newest snapshot of each day is kept.</span></label>
     <label>Storage limit (GB, 0 = no limit)<input name="limit_gb" type="number" min="0" step="any" required value="{{$s.LimitGB}}"></label>
+    </div>
+    </div>
     <button type="submit">Test and save</button>
   </form>
   <p class="muted">Clients encrypt file contents, and the backup key encrypts everything again, including the database, before it leaves the server. The bucket's provider sees only how many files there are and their sizes.</p>

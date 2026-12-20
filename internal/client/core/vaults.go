@@ -177,7 +177,7 @@ func (c *Client) UnlockVault(ctx context.Context, p Prompter, id int64, password
 	if api == nil {
 		return false, ErrNotLoggedIn
 	}
-	if !c.Status().Started || c.Cfg.Paused {
+	if !c.running() || c.Cfg.Paused {
 		return false, errors.New("syncing is stopped or paused; start it first, so the vault's files can be fetched")
 	}
 	k, err := api.GetKeys(ctx)
@@ -208,8 +208,7 @@ func (c *Client) UnlockVault(ctx context.Context, p Prompter, id int64, password
 	}
 	c.mu.Unlock()
 	c.Log.Info("vault unlocked", "vault", id, "recovery", viaRecovery)
-	c.Stop()
-	return viaRecovery, c.Start()
+	return viaRecovery, c.restart()
 }
 
 // LockVaults locks the given vaults, or all if none are given: what changed
