@@ -168,7 +168,7 @@ func (s *Store) ResetKeys(ctx context.Context, id int64) error {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE users SET key_salt=NULL, wrapped_master_key=NULL, key_epoch=key_epoch+1,
-			key_change_requested='', recovery_salt=NULL, recovery_wrapped_master_key=NULL, public_key=NULL,
+			key_change_requested='', recovery_salt=NULL, recovery_wrapped_master_key=NULL, recovery_public_key=NULL, public_key=NULL,
 			wrapped_private_key=NULL WHERE id=?`, id)
 		return err
 	})

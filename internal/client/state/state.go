@@ -122,6 +122,22 @@ func (d *DB) Delete(space int64, path string) error {
 	})
 }
 
+// DeletePaths removes just the given paths, in one transaction.
+func (d *DB) DeletePaths(space int64, paths []string) error {
+	return d.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(idxBucket(space))
+		if b == nil {
+			return nil
+		}
+		for _, p := range paths {
+			if err := b.Delete([]byte(p)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // Under returns path and all entries below it ("" = everything).
 func (d *DB) Under(space int64, path string) map[string]Entry {
 	out := map[string]Entry{}

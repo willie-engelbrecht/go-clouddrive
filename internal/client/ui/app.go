@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -41,8 +42,15 @@ type App struct {
 	itSyncNow *fyne.MenuItem
 	itShared  *fyne.MenuItem
 	itRestore *fyne.MenuItem
+	itVaults  *fyne.MenuItem
+	itLock    *fyne.MenuItem // lock all vaults
 	itAccount *fyne.MenuItem
 	itUpdate  *fyne.MenuItem // Linux: "Update available", once one is
+
+	// Used on the UI thread only.
+	refreshVaults func()    // redraws the vaults window
+	vaultOpenedAt time.Time // when a vault was last unlocked
+	shareID       int64     // what the sharing window selects first
 
 	mu       sync.Mutex
 	folder   string // the sync folder while syncing
@@ -53,8 +61,8 @@ type App struct {
 
 // Run starts the tray application and blocks until it quits.
 // show optionally names a window to open at start (login, history, perf,
-// settings).
-func Run(cfgDir string, log *slog.Logger, show string) error {
+// settings); vault, if not 0, a vault to open.
+func Run(cfgDir string, log *slog.Logger, show string, vault int64) error {
 	fa := app.NewWithID("com.go-clouddrive.client")
 	fa.Settings().SetTheme(blueTheme{})
 	fa.SetIcon(iconResource("app"))
@@ -88,9 +96,16 @@ func Run(cfgDir string, log *slog.Logger, show string) error {
 		os.WriteFile(filepath.Join(cfgDir, update.Marker), []byte(version.Version), 0o600)
 		go a.updateLoop()
 		go a.keysLoop()
+		go a.vaultLoop()
+		go a.listen()
 		a.updateStatus(c.Status())
 		if c.LoggedIn() {
-			go a.startSync()
+			go func() {
+				a.startSync()
+				if vault != 0 {
+					fyne.Do(func() { a.openVault(vault) })
+				}
+			}()
 		} else {
 			a.showLogin()
 		}
@@ -107,9 +122,19 @@ func Run(cfgDir string, log *slog.Logger, show string) error {
 	})
 	fa.Run()
 
-	c.Stop()
+	a.quitting(c)
 	c.Close()
 	return nil
+}
+
+// quitting uploads what changed in open vaults, for a moment, and locks them.
+func (a *App) quitting(c *core.Client) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := c.LockVaults(ctx); err != nil {
+		a.log.Error("lock vaults", "err", err)
+	}
+	c.Stop()
 }
 
 func showFatal(fa fyne.App, title, msg string) {
@@ -133,6 +158,8 @@ func (a *App) buildMenu() {
 	a.itSyncNow = fyne.NewMenuItem("Sync now", func() { go a.c.Rescan() })
 	a.itShared = fyne.NewMenuItem("Shared folders…", a.showSharing)
 	a.itRestore = fyne.NewMenuItem("Restore files…", a.showRestore)
+	a.itVaults = fyne.NewMenuItem("Vaults…", a.showVaults)
+	a.itLock = fyne.NewMenuItem("Lock vaults now", func() { a.lockVaults() })
 	a.itAccount = fyne.NewMenuItem("Sign in…", a.accountAction)
 	a.menu = fyne.NewMenu("Go-CloudDrive",
 		a.itStatus,
@@ -141,7 +168,7 @@ func (a *App) buildMenu() {
 		fyne.NewMenuItemSeparator(),
 		a.itStart, a.itPause, a.itStop, a.itSyncNow,
 		fyne.NewMenuItemSeparator(),
-		a.itShared, a.itRestore,
+		a.itShared, a.itVaults, a.itLock, a.itRestore,
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem("Transfer history", a.showHistory),
 		fyne.NewMenuItem("Performance", a.showPerformance),
@@ -199,6 +226,8 @@ func (a *App) updateStatus(s core.Status) {
 	a.itSyncNow.Disabled = !s.Started
 	a.itShared.Disabled = !s.LoggedIn
 	a.itRestore.Disabled = !s.LoggedIn
+	a.itVaults.Disabled = !s.LoggedIn
+	a.itLock.Disabled = !a.c.AnyUnlocked()
 	if a.c.Cfg.Paused {
 		a.itPause.Label = "Resume syncing"
 	} else {
@@ -305,7 +334,7 @@ func (a *App) accountAction() {
 		a.showLogin()
 		return
 	}
-	a.confirm("Sign out", "Sign out of Go-CloudDrive on this computer?\nYour local files are kept, but stop syncing.", func() {
+	a.confirm("Sign out", "Sign out of Go-CloudDrive on this computer?\nYour local files are kept, but stop syncing. Unlocked vaults are locked.", func() {
 		go func() {
 			a.c.Logout(context.Background())
 			a.mu.Lock()

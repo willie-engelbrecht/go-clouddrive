@@ -102,39 +102,75 @@ func (s *Store) PurgeVersions(ctx context.Context, cutoff time.Time) (int64, err
 			if err != nil {
 				return err
 			}
-			var ids []any
-			blobs := map[string]bool{}
-			for rows.Next() {
-				var id int64
-				var blob string
-				if err := rows.Scan(&id, &blob); err != nil {
-					rows.Close()
-					return err
-				}
-				ids = append(ids, id)
-				blobs[blob] = true
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil || len(ids) == 0 {
+			ids, blobs, err := versionBlobs(rows)
+			if err != nil || len(ids) == 0 {
 				return err
-			}
-			marks := strings.Repeat(",?", len(ids)-1)
-			if _, err := tx.ExecContext(ctx, `DELETE FROM file_versions WHERE id IN (?`+marks+`)`, ids...); err != nil {
-				return err
-			}
-			for b := range blobs {
-				if _, err := tx.ExecContext(ctx, `UPDATE blobs SET deleted_at=NOW(3) WHERE id=? AND deleted_at IS NULL
-					AND NOT EXISTS (SELECT 1 FROM files WHERE blob_id=?) AND NOT EXISTS (SELECT 1 FROM file_versions WHERE blob_id=?)`,
-					b, b, b); err != nil {
-					return err
-				}
 			}
 			n = int64(len(ids))
-			return nil
+			return dropVersions(ctx, tx, ids, blobs)
 		})
 		total += n
 		if err != nil || n < 500 {
 			return total, err
 		}
 	}
+}
+
+// versionBlobs reads rows of version id and blob id.
+func versionBlobs(rows *sql.Rows) (ids []any, blobs map[string]bool, err error) {
+	defer rows.Close()
+	blobs = map[string]bool{}
+	for rows.Next() {
+		var id int64
+		var blob string
+		if err := rows.Scan(&id, &blob); err != nil {
+			return nil, nil, err
+		}
+		ids = append(ids, id)
+		blobs[blob] = true
+	}
+	return ids, blobs, rows.Err()
+}
+
+// dropVersions deletes versions and marks their blobs for garbage
+// collection unless a file or another version uses them.
+func dropVersions(ctx context.Context, tx *sql.Tx, ids []any, blobs map[string]bool) error {
+	marks := strings.Repeat(",?", len(ids)-1)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM file_versions WHERE id IN (?`+marks+`)`, ids...); err != nil {
+		return err
+	}
+	for b := range blobs {
+		if _, err := tx.ExecContext(ctx, `UPDATE blobs SET deleted_at=NOW(3) WHERE id=? AND deleted_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM files WHERE blob_id=?) AND NOT EXISTS (SELECT 1 FROM file_versions WHERE blob_id=?)`,
+			b, b, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteForever removes a deleted file from the trash, with every earlier
+// version of it. versionID is the trash entry.
+func (s *Store) DeleteForever(ctx context.Context, spaceID, versionID int64) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var seq int64 // lock the space, so the file is not restored meanwhile
+		if err := tx.QueryRowContext(ctx, `SELECT change_seq FROM spaces WHERE id=? FOR UPDATE`, spaceID).Scan(&seq); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT v.id, v.blob_id FROM file_versions t
+			JOIN files f ON f.space_id=t.space_id AND f.path_hash=t.path_hash AND f.deleted=1
+			JOIN file_versions v ON v.space_id=t.space_id AND v.path_hash=t.path_hash
+			WHERE t.id=? AND t.space_id=?`, versionID, spaceID)
+		if err != nil {
+			return err
+		}
+		ids, blobs, err := versionBlobs(rows)
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return ErrNotFound
+		}
+		return dropVersions(ctx, tx, ids, blobs)
+	})
 }

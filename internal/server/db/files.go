@@ -13,7 +13,7 @@ import (
 
 // ListSpaces returns the spaces userID is a member of.
 func (s *Store) ListSpaces(ctx context.Context, userID int64) ([]proto.Space, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT sp.id, sp.name, sp.kind, m.role, sp.change_seq, u.read_only
+	rows, err := s.DB.QueryContext(ctx, `SELECT sp.id, sp.name, sp.kind, m.role, sp.change_seq, sp.vault, u.read_only
 		FROM space_members m JOIN spaces sp ON sp.id=m.space_id JOIN users u ON u.id=m.user_id
 		WHERE m.user_id=? ORDER BY sp.kind, sp.id`, userID)
 	if err != nil {
@@ -24,7 +24,7 @@ func (s *Store) ListSpaces(ctx context.Context, userID int64) ([]proto.Space, er
 	for rows.Next() {
 		var sp proto.Space
 		var userRO bool
-		if err := rows.Scan(&sp.ID, &sp.Name, &sp.Kind, &sp.Role, &sp.Seq, &userRO); err != nil {
+		if err := rows.Scan(&sp.ID, &sp.Name, &sp.Kind, &sp.Role, &sp.Seq, &sp.Vault, &userRO); err != nil {
 			return nil, err
 		}
 		sp.ReadOnly = userRO || sp.Role == "viewer"
@@ -70,11 +70,12 @@ func (s *Store) UsedBytes(ctx context.Context, userID int64) (int64, error) {
 // they are a member of, every space key version they hold.
 func (s *Store) GetKeys(ctx context.Context, userID int64) (*proto.Keys, error) {
 	k := &proto.Keys{SpaceKeys: map[int64][]byte{}, SpaceKeyVersions: map[int64]map[int64][]byte{},
-		SealedSpaceKeys: map[int64]map[int64][]byte{}, CurrentVersions: map[int64]int64{}, OldFiles: map[int64]int64{}}
+		SealedSpaceKeys: map[int64]map[int64][]byte{}, CurrentVersions: map[int64]int64{}, OldFiles: map[int64]int64{},
+		VaultRecovery: map[int64][]byte{}}
 	if err := s.DB.QueryRowContext(ctx, `SELECT key_salt, wrapped_master_key, key_epoch, key_change_requested,
-		recovery_salt, recovery_wrapped_master_key, public_key, wrapped_private_key FROM users WHERE id=?`, userID).
+		recovery_salt, recovery_wrapped_master_key, public_key, wrapped_private_key, recovery_public_key FROM users WHERE id=?`, userID).
 		Scan(&k.Salt, &k.WrappedMasterKey, &k.Epoch, &k.ChangeRequested, &k.RecoverySalt, &k.RecoveryWrappedMasterKey,
-			&k.PublicKey, &k.WrappedPrivateKey); err != nil {
+			&k.PublicKey, &k.WrappedPrivateKey, &k.RecoveryPublicKey); err != nil {
 		return nil, err
 	}
 	err := s.eachRow(ctx, func(sid, cur, old int64) {
@@ -114,7 +115,23 @@ func (s *Store) GetKeys(ctx context.Context, userID int64) (*proto.Keys, error) 
 			k.SpaceKeys[sid] = key // what clients from before key versions read
 		}
 	}
-	return k, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rec, err := s.DB.QueryContext(ctx, `SELECT space_id, vault_recovery FROM space_members WHERE user_id=? AND vault_recovery IS NOT NULL`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rec.Close()
+	for rec.Next() {
+		var sid int64
+		var key []byte
+		if err := rec.Scan(&sid, &key); err != nil {
+			return nil, err
+		}
+		k.VaultRecovery[sid] = key
+	}
+	return k, rec.Err()
 }
 
 // eachRow runs a query returning three integer columns.
@@ -161,8 +178,8 @@ func (s *Store) SetKeys(ctx context.Context, userID int64, k *proto.Keys) error 
 			return errors.New("master key required")
 		}
 		if len(k.RecoverySalt) > 0 && len(k.RecoveryWrappedMasterKey) > 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET recovery_salt=?, recovery_wrapped_master_key=? WHERE id=?`,
-				k.RecoverySalt, k.RecoveryWrappedMasterKey, userID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE users SET recovery_salt=?, recovery_wrapped_master_key=?, recovery_public_key=? WHERE id=?`,
+				k.RecoverySalt, k.RecoveryWrappedMasterKey, nilIfEmpty(k.RecoveryPublicKey), userID); err != nil {
 				return err
 			}
 		}
@@ -192,7 +209,8 @@ var ErrBadKeyChange = errors.New("key change must keep every key version in use"
 // space keys in one step. It fails with ErrConflict when another change
 // happened since kc.Epoch. Each space must keep every key version live files
 // and kept versions use; its owner may start version current+1 to re-encrypt it. Versions no
-// file uses any more are dropped.
+// file uses any more are dropped. Keys of vaults stay as they are: they are
+// sealed to the public key, which does not change.
 func (s *Store) ChangeKeys(ctx context.Context, userID int64, kc *proto.KeyChange) error {
 	if len(kc.Salt) == 0 || len(kc.WrappedMasterKey) == 0 {
 		return ErrBadKeyChange
@@ -217,7 +235,7 @@ func (s *Store) ChangeKeys(ctx context.Context, userID int64, kc *proto.KeyChang
 		}
 		var spaces []member
 		rows, err := tx.QueryContext(ctx, `SELECT m.space_id, sp.key_version, m.role='owner' FROM space_members m
-			JOIN spaces sp ON sp.id=m.space_id WHERE m.user_id=? ORDER BY sp.id FOR UPDATE`, userID)
+			JOIN spaces sp ON sp.id=m.space_id WHERE m.user_id=? AND sp.vault=0 ORDER BY sp.id FOR UPDATE`, userID)
 		if err != nil {
 			return err
 		}
@@ -285,8 +303,8 @@ func (s *Store) ChangeKeys(ctx context.Context, userID int64, kc *proto.KeyChang
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE users SET key_salt=?, wrapped_master_key=?, key_epoch=key_epoch+1,
-			key_change_requested='', recovery_salt=?, recovery_wrapped_master_key=? WHERE id=?`,
-			kc.Salt, kc.WrappedMasterKey, nilIfEmpty(kc.RecoverySalt), nilIfEmpty(kc.RecoveryWrappedMasterKey), userID)
+			key_change_requested='', recovery_salt=?, recovery_wrapped_master_key=?, recovery_public_key=? WHERE id=?`,
+			kc.Salt, kc.WrappedMasterKey, nilIfEmpty(kc.RecoverySalt), nilIfEmpty(kc.RecoveryWrappedMasterKey), nilIfEmpty(kc.RecoveryPublicKey), userID)
 		return err
 	})
 }

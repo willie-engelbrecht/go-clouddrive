@@ -53,7 +53,7 @@ func (e *Engine) reencryptSpace(sp *space) {
 				return
 			}
 			if err := e.reencrypt(sp, en); err != nil {
-				e.log.Warn("re-encrypt", "path", en.Path, "err", err)
+				e.log.Warn("re-encrypt", "path", sp.show(en.Path), "err", sp.hide(err))
 			}
 		}
 	}
@@ -139,6 +139,6 @@ func (e *Engine) reencrypt(sp *space, en proto.FileEntry) error {
 			return err
 		}
 	}
-	e.log.Info("re-encrypted", "path", en.Path, "bytes", n, "key_version", sp.kv)
+	e.log.Info("re-encrypted", "path", sp.show(en.Path), "bytes", n, "key_version", sp.kv)
 	return nil
 }

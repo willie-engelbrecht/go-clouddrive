@@ -2,6 +2,8 @@ package main
 
 import (
 	"flag"
+	"fmt"
+	"strconv"
 
 	"go-clouddrive/internal/client/config"
 	"go-clouddrive/internal/client/ui"
@@ -24,5 +26,21 @@ func runGUI(cfgDir string, args []string) error {
 			}
 		}
 	}
-	return ui.Run(cfgDir, newLogger(cfgDir, false), *show)
+	return ui.Run(cfgDir, newLogger(cfgDir, false), *show, 0)
+}
+
+// openVault asks for the password of a vault (the shortcut of a locked
+// vault runs it): in the running client, or by starting one.
+func openVault(cfgDir string, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: gocd open-vault ID")
+	}
+	id, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil {
+		return fmt.Errorf("bad vault ID %q", args[0])
+	}
+	if ui.SendOpenVault(cfgDir, id) == nil {
+		return nil
+	}
+	return ui.Run(cfgDir, newLogger(cfgDir, false), "", id)
 }

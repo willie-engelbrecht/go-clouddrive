@@ -30,6 +30,14 @@ func (c *Client) AddMember(ctx context.Context, space int64, req proto.AddMember
 	return c.doJSON(ctx, "POST", fmt.Sprintf("/spaces/%d/members", space), req, nil)
 }
 
+func (c *Client) SetVaultPassword(ctx context.Context, space int64, keys map[int64][]byte) error {
+	return c.doJSON(ctx, "PUT", fmt.Sprintf("/spaces/%d/vault-password", space), proto.VaultPasswordRequest{Keys: keys}, nil)
+}
+
+func (c *Client) SetVaultRecovery(ctx context.Context, space int64, key []byte) error {
+	return c.doJSON(ctx, "PUT", fmt.Sprintf("/spaces/%d/vault-recovery", space), proto.VaultRecoveryRequest{Recovery: key}, nil)
+}
+
 func (c *Client) RemoveMember(ctx context.Context, space, userID int64) error {
 	return c.doJSON(ctx, "DELETE", fmt.Sprintf("/spaces/%d/members/%d", space, userID), nil, nil)
 }

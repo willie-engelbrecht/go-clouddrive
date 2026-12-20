@@ -21,6 +21,7 @@ import (
 
 	"go-clouddrive/internal/client/core"
 	"go-clouddrive/internal/client/state"
+	"go-clouddrive/internal/shared/proto"
 )
 
 // TestRenderWindows renders each window offscreen with synthetic data and,
@@ -70,6 +71,15 @@ func TestRenderWindows(t *testing.T) {
 	a.showChooseFolders()
 	a.showSharing()
 	a.showRestore()
+	v := core.Vault{Space: proto.Space{ID: 7, Name: "Private papers", Kind: "shared", Role: "owner", Vault: true}}
+	a.showVaults()
+	a.openVaultWindow(v)
+	a.showVaultPassword(v, "")
+	a.freshWindow("vault-rows", "", fyne.NewSize(600, 120), func(w fyne.Window) {
+		shared := v
+		shared.Role, shared.Unlocked = "viewer", true
+		w.SetContent(container.NewVBox(a.vaultRow(v), a.vaultRow(shared)))
+	})
 
 	// Windows only refresh while visible: reopening one after closing it must
 	// mark it visible again (it stayed frozen before).

@@ -6,6 +6,7 @@
 //	gocd logout
 //	gocd change-passphrase [--reencrypt]
 //	gocd recovery-key         create a new recovery key
+//	gocd open-vault ID        ask for a vault's password (its shortcut runs this)
 //	gocd status
 //
 // The encryption passphrase is asked on the terminal, or taken from the
@@ -47,6 +48,8 @@ func main() {
 	switch cmd {
 	case "gui":
 		err = runGUI(cfgDir, args)
+	case "open-vault":
+		err = openVault(cfgDir, args)
 	case "run":
 		err = runHeadless(cfgDir, args)
 	case "login":
@@ -60,7 +63,7 @@ func main() {
 	case "recovery-key":
 		err = recoveryKey(cfgDir)
 	default:
-		err = fmt.Errorf("unknown command %q (gui, run, login, logout, status, change-passphrase, recovery-key)", cmd)
+		err = fmt.Errorf("unknown command %q (gui, run, login, logout, status, change-passphrase, recovery-key, open-vault)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

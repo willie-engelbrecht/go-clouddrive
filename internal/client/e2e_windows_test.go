@@ -110,4 +110,32 @@ func TestExplorerStatus(t *testing.T) {
 		waitStatus(filepath.Join(a, "papers", "a.txt"), true, 15*time.Second)
 		waitStatus(a, true, 15*time.Second)
 	})
+
+	t.Run("vault", func(t *testing.T) {
+		ctx := context.Background()
+		sp, err := ca.CreateVault(ctx, "Private", "vault password")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := vault(t, ca).Folder
+		waitStatus(dir+" (locked).lnk", true, 30*time.Second)
+		for range 2 {
+			if _, err := ca.UnlockVault(ctx, nil, sp.ID, "vault password"); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(dir, "in", "new.txt"), random(100))
+			waitStatus(filepath.Join(dir, "in", "new.txt"), true, 30*time.Second)
+			waitStatus(dir, true, 15*time.Second)
+			// Placeholders must go like ordinary files.
+			if left, err := ca.LockVaults(ctx); err != nil || left != 0 {
+				t.Fatalf("lock: %d files left, %v", left, err)
+			}
+			if _, err := os.Stat(dir); err == nil {
+				t.Fatal("the vault's folder is still there")
+			}
+		}
+		if !onServer(t, ca, 0)["old.txt"] {
+			t.Fatal("other files were deleted")
+		}
+	})
 }

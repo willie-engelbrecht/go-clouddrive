@@ -56,7 +56,7 @@ func (e *Engine) push(o *op) error {
 		if err != nil {
 			return err
 		}
-		e.log.Info("deleted remote", "path", rel)
+		e.log.Info("deleted remote", "path", sp.show(rel))
 		return e.st.Delete(sp.id, rel)
 
 	case l.isDir:
@@ -154,12 +154,12 @@ func (e *Engine) upload(sp *space, rel string, l localInfo, idx state.Entry, kno
 		e.requestPull(sp)
 		return nil
 	}
-	e.record(true, rel, n, time.Since(start), err)
+	e.record(sp, true, rel, n, time.Since(start), err)
 	if err != nil {
 		return err
 	}
 	e.stats.FilesUp.Add(1)
-	e.log.Info("uploaded", "path", rel, "bytes", n, "version", entry.Version, "dur", time.Since(start).Round(time.Millisecond))
+	e.log.Info("uploaded", "path", sp.show(rel), "bytes", n, "version", entry.Version, "dur", time.Since(start).Round(time.Millisecond))
 	return e.st.Put(sp.id, rel, state.Entry{FileID: entry.ID, Version: entry.Version, Size: l.size, MTimeNs: l.mtimeNs, MAC: macHex, KV: sp.kv})
 }
 
@@ -171,10 +171,10 @@ func (e *Engine) tmpDir(sp *space) string {
 	return d
 }
 
-func (e *Engine) record(up bool, rel string, n int64, d time.Duration, err error) {
-	r := state.Record{Time: time.Now(), Up: up, Path: rel, Bytes: n, Duration: d, OK: err == nil}
+func (e *Engine) record(sp *space, up bool, rel string, n int64, d time.Duration, err error) {
+	r := state.Record{Time: time.Now(), Up: up, Path: sp.show(rel), Bytes: n, Duration: d, OK: err == nil}
 	if err != nil {
-		r.Err = err.Error()
+		r.Err = sp.hide(err).Error()
 	}
 	e.st.AddHistory(r)
 }

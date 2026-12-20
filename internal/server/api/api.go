@@ -51,6 +51,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"/spaces/{sid}/move", a.auth(a.space(true, a.move)))
 	mux.HandleFunc("GET "+p+"/spaces/{sid}/versions", a.auth(a.space(false, a.versions)))
 	mux.HandleFunc("GET "+p+"/spaces/{sid}/trash", a.auth(a.space(false, a.trash)))
+	mux.HandleFunc("DELETE "+p+"/spaces/{sid}/trash/{vid}", a.auth(a.space(true, a.owner(a.deleteForever))))
 	mux.HandleFunc("POST "+p+"/spaces/{sid}/restore", a.auth(a.space(true, a.restore)))
 	mux.HandleFunc("POST "+p+"/spaces/{sid}/uploads", a.auth(a.space(true, a.startUpload)))
 	mux.HandleFunc("GET "+p+"/spaces/{sid}/uploads/{id}", a.auth(a.space(true, a.uploadStatus)))
@@ -737,6 +738,20 @@ func (a *API) trash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// deleteForever removes a deleted file and its earlier versions for good.
+func (a *API) deleteForever(w http.ResponseWriter, r *http.Request) {
+	vid, err := strconv.ParseInt(r.PathValue("vid"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad version id")
+		return
+	}
+	if err := a.Store.DeleteForever(r.Context(), spaceOf(r).ID, vid); err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) restore(w http.ResponseWriter, r *http.Request) {

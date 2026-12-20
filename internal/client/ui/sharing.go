@@ -89,7 +89,11 @@ func (a *App) buildSharing(w fyne.Window) {
 			r = "viewer"
 		}
 		msg.SetText("Inviting…")
-		a.call(func(ctx context.Context) error { return a.c.Invite(ctx, sp.ID, name, r) }, report("Done. The folder appears on their computers shortly."))
+		done := "Done. The folder appears on their computers shortly."
+		if sp.Vault {
+			done = "Done. They also need the vault's password: tell them yourself, not through Go-CloudDrive."
+		}
+		a.call(func(ctx context.Context) error { return a.c.Invite(ctx, sp.ID, name, r) }, report(done))
 	})
 	invite.Importance = widget.HighImportance
 	inviteRow := container.NewBorder(nil, nil, nil, container.NewHBox(role, invite), user)
@@ -140,6 +144,9 @@ func (a *App) buildSharing(w fyne.Window) {
 			return
 		}
 		title, text := "Leave folder", fmt.Sprintf("Leave %q? Your local copy moves out of the sync folder.", sp.Name)
+		if sp.Vault {
+			text = fmt.Sprintf("Leave the vault %q? Its files are removed from this computer.", sp.Name)
+		}
 		if sp.Role == "owner" {
 			title, text = "Delete folder", fmt.Sprintf("Delete the shared folder %q for everyone, with its deleted files and earlier versions?\nIt must have no files left.", sp.Name)
 		}
@@ -166,7 +173,7 @@ func (a *App) buildSharing(w fyne.Window) {
 			}
 			shares = append(shares, sp)
 			// The number keeps the choices distinct if names repeat.
-			names = append(names, fmt.Sprintf("%d. %s  (%s)", len(shares), sp.Name, roleNames[sp.Role]))
+			names = append(names, fmt.Sprintf("%d. %s", len(shares), shareName(sp)))
 		}
 		folderSel.SetOptions(names)
 		folderSel.ClearSelected()
@@ -208,5 +215,6 @@ func (a *App) buildSharing(w fyne.Window) {
 			container.NewBorder(nil, nil, widget.NewLabel("Folder"), leave, folderSel)),
 		container.NewVBox(inviteRow, msg), nil, nil,
 		container.NewVScroll(members))))
-	refresh(0)
+	refresh(a.shareID)
+	a.shareID = 0
 }

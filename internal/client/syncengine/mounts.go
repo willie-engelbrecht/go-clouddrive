@@ -6,14 +6,19 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 // SharedDirName is the folder in the sync folder where shared folders
-// appear, each as SharedDirName/<its name>.
-const SharedDirName = "Shared"
+// appear, each as SharedDirName/<its name>. Vaults appear in VaultDirName
+// while they are unlocked.
+const (
+	SharedDirName = "Shared"
+	VaultDirName  = "Vaults"
+)
 
 // mountName turns a space name into a folder name that is valid on every
 // system and not taken.
@@ -40,15 +45,19 @@ func mountName(name string, id int64, taken func(string) bool) string {
 // shared space the user is a member of, also those that cannot sync yet. It
 // also tidies up after changes since the last start: the folder of a share
 // that is gone moves out of the sync folder, and local copies in a newly
-// excluded folder are removed if they have no unsynced changes.
-func (e *Engine) arrangeSpaces(root string, personal *space, shared []*space, listed map[int64]bool, excluded []string) {
+// excluded folder are removed if they have no unsynced changes. So are those
+// in a locked vault.
+func (e *Engine) arrangeSpaces(root string, personal *space, shared, locked []*space, listed map[int64]bool, excluded []string) {
 	abs := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
-	mounts := map[int64]string{} // space id -> folder relative to root; kept once chosen
-	json.Unmarshal([]byte(e.st.GetMeta("mounts")), &mounts)
+	mounts := mountsOf(e.st)
 
 	for id, rel := range mounts {
 		if listed[id] {
 			continue
+		}
+		if isVaultMount(rel) {
+			e.clearVault(id, abs(rel)) // what is left has unsynced changes
+			os.Remove(abs(rel) + lockedSuffix + e.st.GetMeta("shortcut"))
 		}
 		if err := moveAside(root, abs(rel)); err != nil {
 			// Still skipped below, so it does not upload as personal files.
@@ -59,14 +68,19 @@ func (e *Engine) arrangeSpaces(root string, personal *space, shared []*space, li
 		e.forgetSpace(id)
 		delete(mounts, id)
 	}
-	sort.Slice(shared, func(i, j int) bool { return shared[i].id < shared[j].id })
-	for _, sp := range shared {
+	mounted := slices.Concat(shared, locked)
+	sort.Slice(mounted, func(i, j int) bool { return mounted[i].id < mounted[j].id })
+	for _, sp := range mounted {
 		rel, ok := mounts[sp.id]
 		if !ok {
 			// Never take over a folder that exists: its files would be
 			// uploaded to everyone the new folder is shared with.
-			rel = SharedDirName + "/" + mountName(sp.name, sp.id, func(m string) bool {
-				r := SharedDirName + "/" + m
+			dir := SharedDirName + "/"
+			if sp.vault {
+				dir = VaultDirName + "/"
+			}
+			rel = dir + mountName(sp.name, sp.id, func(m string) bool {
+				r := dir + m
 				for _, other := range mounts {
 					if strings.EqualFold(other, r) {
 						return true
@@ -78,8 +92,11 @@ func (e *Engine) arrangeSpaces(root string, personal *space, shared []*space, li
 			mounts[sp.id] = rel
 		}
 		sp.root, sp.shared = abs(rel), true
-		e.ensureRoot(sp)
+		if sp.keys != nil {
+			e.ensureRoot(sp)
+		}
 	}
+	e.arrangeVaults(personal, shared, locked, mounts)
 	for _, rel := range mounts {
 		personal.skipDirs = append(personal.skipDirs, rel)
 	}
@@ -88,7 +105,7 @@ func (e *Engine) arrangeSpaces(root string, personal *space, shared []*space, li
 
 	for _, x := range excluded {
 		x = strings.Trim(path.Clean("/"+filepath.ToSlash(x)), "/")
-		if x == "" || strings.EqualFold(x, SharedDirName) {
+		if x == "" || strings.EqualFold(x, SharedDirName) || strings.EqualFold(x, VaultDirName) {
 			continue
 		}
 		personal.skipDirs = append(personal.skipDirs, x)
@@ -175,5 +192,5 @@ func (e *Engine) forgetSpace(id int64) {
 		e.st.Delete(id, rel)
 	}
 	e.st.SetCursor(id, 0)
-	e.st.SetMeta("rules/"+strconv.FormatInt(id, 10), "")
+	e.st.SetMeta(rulesKey(id), "")
 }

@@ -182,7 +182,7 @@ func (q *queue) counts() (queued, running int, paths []string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for o := range q.active {
-		paths = append(paths, o.path)
+		paths = append(paths, o.sp.show(o.path))
 	}
 	sort.Strings(paths)
 	return q.up.Len() + q.down.Len() + q.delayed, len(q.active), paths

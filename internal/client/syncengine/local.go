@@ -35,7 +35,8 @@ type space struct {
 	trigger  chan struct{} // ask the puller to fetch changes
 	rewind   atomic.Bool   // the puller must start over from the first change
 	skipDirs []string      // folders not synced in this space
-	shared   bool          // a shared folder inside the sync folder
+	shared   bool          // a shared folder or vault inside the sync folder
+	vault    bool
 	rules    atomic.Pointer[rules]
 }
 
@@ -242,7 +243,7 @@ func (e *Engine) reconcile(sp *space, roots []string) {
 	for _, r := range roots {
 		l, err := sp.scan(r)
 		if err != nil {
-			e.log.Warn("scan", "path", r, "err", err)
+			e.log.Warn("scan", "path", sp.show(r), "err", sp.hide(err))
 			return // never treat an unreadable tree as deleted
 		}
 		for k, v := range l {
@@ -319,7 +320,7 @@ func (e *Engine) detectDirMoves(sp *space, local map[string]localInfo, known map
 				continue
 			}
 			if err := e.moveRemote(sp, from, to, 0, local); err != nil {
-				e.log.Warn("move dir", "from", from, "to", to, "err", err)
+				e.log.Warn("move dir", "from", sp.show(from), "to", sp.show(to), "err", sp.hide(err))
 				break
 			}
 			for p := range missing {
@@ -397,7 +398,7 @@ func (e *Engine) detectFileMoves(sp *space, local map[string]localInfo, known ma
 				continue
 			}
 			if err := e.moveRemote(sp, from, to, k.Version, local); err != nil {
-				e.log.Warn("move file", "from", from, "to", to, "err", err)
+				e.log.Warn("move file", "from", sp.show(from), "to", sp.show(to), "err", sp.hide(err))
 				break
 			}
 			delete(missing, from)
@@ -425,6 +426,6 @@ func (e *Engine) moveRemote(sp *space, from, to string, baseVersion int64, local
 		e.st.Put(sp.id, en.Path, state.Entry{FileID: en.ID, Version: en.Version, IsDir: en.IsDir,
 			Size: l.size, MTimeNs: l.mtimeNs, MAC: prev.MAC, KV: prev.KV})
 	}
-	e.log.Info("moved", "from", from, "to", to)
+	e.log.Info("moved", "from", sp.show(from), "to", sp.show(to))
 	return nil
 }

@@ -4,6 +4,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,12 +13,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"go-clouddrive/internal/client/apiclient"
 	"go-clouddrive/internal/client/config"
+	"go-clouddrive/internal/client/platform"
 	"go-clouddrive/internal/client/state"
 	"go-clouddrive/internal/client/stats"
 	"go-clouddrive/internal/client/syncengine"
@@ -58,11 +61,17 @@ type Client struct {
 	OnStatus func(Status)
 
 	refreshMu sync.Mutex // one refreshSpaces at a time
+	vaultMu   sync.Mutex // one unlock or lock of vaults at a time
+
+	// runMu serialises starting and stopping the engine: two engines must
+	// never work on the sync folder at once. It is taken before mu.
+	runMu sync.Mutex
 
 	mu       sync.Mutex
 	api      *apiclient.Client
 	secrets  *config.Secrets
 	spaces   []proto.Space
+	unlocked map[int64][]byte // keys of the vaults that are open; never stored
 	engine   *syncengine.Engine
 	stopSamp chan struct{}
 	closed   chan struct{}
@@ -83,7 +92,7 @@ func Open(dir string, log *slog.Logger) (*Client, error) {
 		st.Close()
 		return nil, err
 	}
-	c := &Client{Cfg: cfg, State: st, Stats: stats.New(), Log: log, secrets: sec,
+	c := &Client{Cfg: cfg, State: st, Stats: stats.New(), Log: log, secrets: sec, unlocked: map[int64][]byte{},
 		stopSamp: make(chan struct{}), closed: make(chan struct{})}
 	c.Stats.TotalUp.Store(st.GetInt("total_up"))
 	c.Stats.TotalDown.Store(st.GetInt("total_down"))
@@ -127,7 +136,7 @@ func (c *Client) saveTotals() {
 
 // Close stops syncing and releases the local database.
 func (c *Client) Close() {
-	c.Stop()
+	c.lockNow()
 	close(c.closed)
 	close(c.stopSamp)
 	c.saveTotals()
@@ -149,7 +158,7 @@ func (c *Client) API() *apiclient.Client {
 // Login signs in with a username and an admin-issued token, then unlocks
 // (or, on the first device, creates) the encryption keys.
 func (c *Client) Login(ctx context.Context, serverURL, username, token string, p Prompter) error {
-	c.Stop()
+	c.lockNow()
 	serverURL = strings.TrimRight(strings.TrimSpace(serverURL), "/")
 	if !strings.Contains(serverURL, "://") {
 		serverURL = "https://" + serverURL
@@ -217,9 +226,9 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 	return nil
 }
 
-// Logout signs this device out. Local files are kept.
+// Logout signs this device out. Local files are kept, except in vaults.
 func (c *Client) Logout(ctx context.Context) error {
-	c.Stop()
+	c.lockNow()
 	c.mu.Lock()
 	api := c.api
 	c.api, c.spaces = nil, nil
@@ -239,6 +248,12 @@ func (c *Client) Logout(ctx context.Context) error {
 
 // Start begins syncing.
 func (c *Client) Start() error {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	return c.start()
+}
+
+func (c *Client) start() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.engine != nil {
@@ -263,20 +278,7 @@ func (c *Client) Start() error {
 		}
 		c.spaces = sp
 	}
-	var scs []syncengine.SpaceConfig
-	for _, sp := range c.spaces {
-		scs = append(scs, syncengine.SpaceConfig{ID: sp.ID, Name: sp.Name, Kind: sp.Kind, Keys: c.secrets.Keys[sp.ID],
-			KeyVersion: c.secrets.Current[sp.ID], ReadOnly: sp.ReadOnly})
-	}
-	host, _ := os.Hostname()
-	e, err := syncengine.New(syncengine.Options{
-		Root: c.Cfg.SyncDir, API: c.api, State: c.State, Stats: c.Stats, Spaces: scs, Excluded: c.Cfg.Excluded,
-		UploadWorkers: c.Cfg.UploadWorkers, DownloadWorkers: c.Cfg.DownloadWorkers,
-		DeviceName: host, Paused: c.Cfg.Paused, Logger: c.Log,
-		OnStatus:       func(syncengine.Status) { c.notify() },
-		OnUnauthorized: c.sessionRevoked,
-		OnSpaces:       c.refreshSpaces,
-	})
+	e, err := c.newEngine()
 	if err != nil {
 		return err
 	}
@@ -287,6 +289,40 @@ func (c *Client) Start() error {
 	return nil
 }
 
+// newEngine prepares an engine for the current spaces and keys. Call with
+// mu held.
+func (c *Client) newEngine() (*syncengine.Engine, error) {
+	for id := range c.unlocked {
+		if !slices.ContainsFunc(c.spaces, func(sp proto.Space) bool { return sp.ID == id }) {
+			c.forgetVault(id) // no longer a member
+		}
+	}
+	var scs []syncengine.SpaceConfig
+	for _, sp := range c.spaces {
+		sc := syncengine.SpaceConfig{ID: sp.ID, Name: sp.Name, Kind: sp.Kind, Keys: c.secrets.Keys[sp.ID],
+			KeyVersion: c.secrets.Current[sp.ID], ReadOnly: sp.ReadOnly, Vault: sp.Vault}
+		if sp.Vault {
+			sc.Keys, sc.KeyVersion = nil, 1
+			if key := c.unlocked[sp.ID]; key != nil {
+				sc.Keys = map[int64][]byte{1: bytes.Clone(key)} // forgetVault clears ours
+			}
+		}
+		scs = append(scs, sc)
+	}
+	host, _ := os.Hostname()
+	return syncengine.New(syncengine.Options{
+		Root: c.Cfg.SyncDir, API: c.api, State: c.State, Stats: c.Stats, Spaces: scs, Excluded: c.Cfg.Excluded,
+		UploadWorkers: c.Cfg.UploadWorkers, DownloadWorkers: c.Cfg.DownloadWorkers,
+		DeviceName: host, Paused: c.Cfg.Paused, Logger: c.Log,
+		OnStatus:       func(syncengine.Status) { c.notify() },
+		OnUnauthorized: c.sessionRevoked,
+		OnSpaces:       c.refreshSpaces,
+		WriteShortcut: func(path string, vault int64) (string, error) {
+			return platform.WriteVaultShortcut(path, c.Cfg.Dir(), vault)
+		},
+	})
+}
+
 // sessionRevoked handles a session the server no longer accepts.
 func (c *Client) sessionRevoked() {
 	c.Log.Warn("the server rejected this device's session; signing out")
@@ -295,6 +331,12 @@ func (c *Client) sessionRevoked() {
 
 // Stop ends syncing (the session stays).
 func (c *Client) Stop() {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	c.stop()
+}
+
+func (c *Client) stop() {
 	c.mu.Lock()
 	e := c.engine
 	c.engine = nil

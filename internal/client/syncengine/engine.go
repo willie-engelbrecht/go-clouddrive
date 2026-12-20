@@ -60,6 +60,7 @@ type SpaceConfig struct {
 	Keys       map[int64][]byte // space key by version
 	KeyVersion int64            // the version new uploads use
 	ReadOnly   bool
+	Vault      bool // locked while Keys is empty: its files are then removed from this device
 }
 
 type Options struct {
@@ -77,6 +78,10 @@ type Options struct {
 	OnStatus        func(Status) // called (throttled) when the status changes
 	OnUnauthorized  func()       // the server rejected the session (revoked)
 	OnSpaces        func()       // the user's list of spaces may have changed
+
+	// WriteShortcut, if set, writes a file at path (an extension is added)
+	// that asks for the vault's password when opened; it returns its name.
+	WriteShortcut func(path string, vault int64) (string, error)
 }
 
 type Engine struct {
@@ -86,11 +91,13 @@ type Engine struct {
 	device string
 	log    *slog.Logger
 	spaces []*space
-	q      *queue
-	locks  *keyLocks
-	opts   Options
-	cf     *cloudfiles.Provider // Explorer status icons; nil when unavailable
-	ran    atomic.Int64         // operations run so far; statusLoop marks the tree after new ones
+	// shortcuts are the files standing in for locked vaults.
+	shortcuts []string
+	q         *queue
+	locks     *keyLocks
+	opts      Options
+	cf        *cloudfiles.Provider // Explorer status icons; nil when unavailable
+	ran       atomic.Int64         // operations run so far; statusLoop marks the tree after new ones
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -131,16 +138,25 @@ func New(o Options) (*Engine, error) {
 	// The index belongs to one sync folder; if the folder changed, start over.
 	if prev := e.st.GetMeta("root"); prev != "" && prev != root {
 		e.log.Warn("sync folder changed, rebuilding index", "old", prev, "new", root)
+		for id, rel := range mountsOf(e.st) {
+			if isVaultMount(rel) { // never leave readable copies behind
+				e.clearVault(id, filepath.Join(prev, filepath.FromSlash(rel)))
+			}
+		}
 		if err := e.st.Reset(); err != nil {
 			return nil, err
 		}
 	}
 	var personal *space
-	var shared []*space
+	var shared, locked []*space
 	listed := map[int64]bool{}
 	for _, sc := range o.Spaces {
 		listed[sc.ID] = true
 		kv := kvOf(sc.KeyVersion)
+		if sc.Vault && len(sc.Keys[kv]) != gcrypto.KeySize {
+			locked = append(locked, &space{id: sc.ID, name: sc.Name, vault: true})
+			continue
+		}
 		if len(sc.Keys[kv]) != gcrypto.KeySize {
 			if sc.Kind != "personal" {
 				// A shared folder whose key has not reached us yet.
@@ -150,7 +166,7 @@ func New(o Options) (*Engine, error) {
 			return nil, fmt.Errorf("no encryption key for space %q", sc.Name)
 		}
 		sp := &space{id: sc.ID, name: sc.Name, root: root, keys: sc.Keys, kv: kv,
-			readOnly: sc.ReadOnly, trigger: make(chan struct{}, 1)}
+			readOnly: sc.ReadOnly, vault: sc.Vault, trigger: make(chan struct{}, 1)}
 		if sc.Kind == "personal" {
 			personal = sp
 		} else {
@@ -160,10 +176,10 @@ func New(o Options) (*Engine, error) {
 	if personal == nil {
 		return nil, errors.New("no space to sync")
 	}
-	if err := e.prepareRoot(root); err != nil {
+	if err := e.prepareRoot(root, personal); err != nil {
 		return nil, err
 	}
-	e.arrangeSpaces(root, personal, shared, listed, o.Excluded)
+	e.arrangeSpaces(root, personal, shared, locked, listed, o.Excluded)
 	e.spaces = append([]*space{personal}, shared...)
 	for _, sp := range e.spaces {
 		e.loadRules(sp)
@@ -174,7 +190,7 @@ func New(o Options) (*Engine, error) {
 // prepareRoot creates the sync folder on first use. If the index says files
 // were synced but the folder is gone (e.g. an unplugged drive), it refuses
 // to start rather than deleting everything on the server.
-func (e *Engine) prepareRoot(root string) error {
+func (e *Engine) prepareRoot(root string, personal *space) error {
 	fi, err := os.Stat(root)
 	if err == nil {
 		if !fi.IsDir() {
@@ -186,10 +202,8 @@ func (e *Engine) prepareRoot(root string) error {
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	for _, sp := range e.spaces {
-		if f, d := e.st.Count(sp.id); f+d > 0 {
-			return fmt.Errorf("sync folder %s is missing; reconnect it, or sign out and in again to start fresh", root)
-		}
+	if f, d := e.st.Count(personal.id); f+d > 0 {
+		return fmt.Errorf("sync folder %s is missing; reconnect it, or sign out and in again to start fresh", root)
 	}
 	return os.MkdirAll(root, 0o755)
 }
@@ -304,6 +318,7 @@ func (e *Engine) worker(kind opKind) {
 
 func (e *Engine) run(o *op) {
 	defer e.ran.Add(1)
+	name := o.sp.show(o.path)
 	unlock := e.locks.lock(o.sp.lockKey(o.path))
 	var err error
 	if o.kind == opPush {
@@ -325,23 +340,23 @@ func (e *Engine) run(o *op) {
 	case errors.Is(err, errBusy):
 		o.attempts++
 		if o.attempts > 1800 { // ~30 minutes of a file staying busy
-			e.setError(fmt.Errorf("%s stays in use, skipped", o.path))
+			e.setError(fmt.Errorf("%s stays in use, skipped", name))
 			o.finish(true)
 			return
 		}
 		e.q.retry(o, time.Second)
 	case errors.As(err, &local):
-		e.log.Warn("skipped", "path", o.path, "err", err)
-		e.setError(fmt.Errorf("%s: %v", o.path, local.error))
+		e.log.Warn("skipped", "path", name, "err", o.sp.hide(err))
+		e.setError(fmt.Errorf("%s: %v", name, o.sp.hide(local.error)))
 		o.finish(true) // retrying will not help; do not block the cursor
 	case apiclient.IsTransient(err) && o.attempts < 6:
 		o.attempts++
 		delay := time.Duration(1<<o.attempts) * time.Second
-		e.log.Info("retrying", "path", o.path, "err", err, "in", delay)
+		e.log.Info("retrying", "path", name, "err", o.sp.hide(err), "in", delay)
 		e.q.retry(o, delay)
 	default:
-		e.log.Error("sync failed", "path", o.path, "err", err)
-		e.setError(fmt.Errorf("%s: %v", o.path, err))
+		e.log.Error("sync failed", "path", name, "err", o.sp.hide(err))
+		e.setError(fmt.Errorf("%s: %v", name, o.sp.hide(err)))
 		o.finish(false)
 	}
 }

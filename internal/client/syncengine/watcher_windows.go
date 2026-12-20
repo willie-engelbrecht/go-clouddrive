@@ -16,7 +16,7 @@ import (
 type winWatcher struct {
 	events chan string
 	errs   chan error
-	stop   []func()
+	stop   []windows.Handle // events, closed by Close
 	wg     sync.WaitGroup
 }
 
@@ -49,11 +49,16 @@ func (w *winWatcher) watch(root string) error {
 		windows.CloseHandle(h)
 		return err
 	}
+	// Set once to stop. Cancelling the read from Close instead would be
+	// missed between two reads, and Close would wait for the next change.
+	stop, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		windows.CloseHandle(ev)
+		windows.CloseHandle(h)
+		return err
+	}
 	ov := &windows.Overlapped{HEvent: ev}
-	var once sync.Once
-	w.stop = append(w.stop, func() {
-		once.Do(func() { windows.CancelIoEx(h, ov) })
-	})
+	w.stop = append(w.stop, stop)
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
@@ -68,10 +73,12 @@ func (w *winWatcher) watch(root string) error {
 				return
 			}
 			var n uint32
+			if s, _ := windows.WaitForMultipleObjects([]windows.Handle{stop, ev}, false, windows.INFINITE); s == windows.WAIT_OBJECT_0 {
+				windows.CancelIoEx(h, ov)
+				windows.GetOverlappedResult(h, ov, &n, true) // buf is in use until then
+				return
+			}
 			if err := windows.GetOverlappedResult(h, ov, &n, true); err != nil {
-				if errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
-					return
-				}
 				w.errs <- err
 				return
 			}
@@ -108,8 +115,12 @@ func (w *winWatcher) Errors() <-chan error  { return w.errs }
 
 func (w *winWatcher) Close() error {
 	for _, s := range w.stop {
-		s()
+		windows.SetEvent(s)
 	}
 	w.wg.Wait()
+	for _, s := range w.stop {
+		windows.CloseHandle(s)
+	}
+	w.stop = nil
 	return nil
 }

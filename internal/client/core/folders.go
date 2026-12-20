@@ -20,7 +20,9 @@ func (c *Client) TopFolders() []string {
 		}
 	}
 	out = append(out, c.Cfg.Excluded...)
-	out = slices.DeleteFunc(out, func(s string) bool { return strings.EqualFold(s, syncengine.SharedDirName) })
+	out = slices.DeleteFunc(out, func(s string) bool {
+		return strings.EqualFold(s, syncengine.SharedDirName) || strings.EqualFold(s, syncengine.VaultDirName)
+	})
 	slices.SortFunc(out, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return slices.Compact(out)
 }

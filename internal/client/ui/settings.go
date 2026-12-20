@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,6 +50,14 @@ func (a *App) buildSettings(w fyne.Window) {
 	upLimit, downLimit := limitEntry(cfg.UploadLimitKBps), limitEntry(cfg.DownloadLimitKBps)
 	autostart := widget.NewCheck("Start Go-CloudDrive when I sign in to this computer", nil)
 	autostart.SetChecked(platform.AutoStartEnabled())
+	lockTimes := []int{5, 15, 30, 60, 0}
+	lockSel := widget.NewSelect([]string{"5 minutes", "15 minutes", "30 minutes", "1 hour", "Never"}, nil)
+	lockSel.SetSelectedIndex(max(slices.Index(lockTimes, cfg.VaultLockMinutes), 0))
+	lockItem := widget.NewFormItem("Lock vaults after", lockSel)
+	lockItem.HintText = "Counted from unlocking the vault."
+	if runtime.GOOS == "windows" {
+		lockItem.HintText = "When the computer is not used. Vaults also lock with the screen."
+	}
 	updates := widget.NewCheck("Tell me when a new version is available", nil)
 	if runtime.GOOS == "windows" {
 		updates.Text = "Install new versions automatically"
@@ -71,6 +80,7 @@ func (a *App) buildSettings(w fyne.Window) {
 		widget.NewFormItem("Parallel downloads", downSel),
 		widget.NewFormItem("Upload limit (KB/s)", upLimit),
 		widget.NewFormItem("Download limit (KB/s)", downLimit),
+		lockItem,
 		widget.NewFormItem("", autostart),
 		widget.NewFormItem("", updates),
 	)
@@ -93,6 +103,7 @@ func (a *App) buildSettings(w fyne.Window) {
 		restart := newDir != cfg.SyncDir || up != cfg.UploadWorkers || down != cfg.DownloadWorkers
 		cfg.SyncDir, cfg.UploadWorkers, cfg.DownloadWorkers = newDir, up, down
 		cfg.AutoStart = autostart.Checked
+		cfg.VaultLockMinutes = lockTimes[lockSel.SelectedIndex()]
 		cfg.AutoUpdate = updates.Checked
 		if err := cfg.Save(); err != nil {
 			msg.SetText("Could not save: " + err.Error())

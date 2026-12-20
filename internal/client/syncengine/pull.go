@@ -63,7 +63,7 @@ func (e *Engine) pull(o *op) error {
 			if err := os.Remove(sp.abs(rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			e.log.Info("deleted local", "path", rel)
+			e.log.Info("deleted local", "path", sp.show(rel))
 			return e.st.Delete(sp.id, rel)
 		}
 		// Edited here but deleted elsewhere: the edit wins and is uploaded
@@ -87,7 +87,7 @@ func (e *Engine) pull(o *op) error {
 	// A file.
 	if exists && l.isDir {
 		if !e.dirEmpty(sp, rel) {
-			return errLocal{fmt.Errorf("a local folder is in the way of file %s", rel)}
+			return errLocal{fmt.Errorf("a local folder is in the way of file %s", sp.show(rel))}
 		}
 		os.Remove(sp.abs(rel))
 		exists = false
@@ -135,7 +135,7 @@ func (e *Engine) keepConflict(sp *space, rel string) error {
 		return err
 	}
 	e.st.Delete(sp.id, rel)
-	e.log.Warn("conflict: kept local copy", "path", rel, "copy", name)
+	e.log.Warn("conflict: kept local copy", "path", sp.show(rel), "copy", sp.show(name))
 	e.q.add(&op{kind: opPush, sp: sp, path: name})
 	return nil
 }
@@ -168,7 +168,7 @@ func (e *Engine) download(sp *space, en proto.FileEntry) error {
 	dec, err := gcrypto.NewDecryptReader(io.TeeReader(body, sha), key)
 	if err != nil {
 		tmp.Close()
-		return fmt.Errorf("decrypt %s: %w", rel, err)
+		return fmt.Errorf("decrypt %s: %w", sp.show(rel), err)
 	}
 	mac := gcrypto.NewContentMAC(gcrypto.MACKey(key))
 	n, err := io.Copy(io.MultiWriter(tmp, mac), dec)
@@ -179,13 +179,13 @@ func (e *Engine) download(sp *space, en proto.FileEntry) error {
 		io.Copy(sha, body) // hash anything the decrypter did not need
 		switch {
 		case hex.EncodeToString(sha.Sum(nil)) != en.CipherSHA256:
-			err = fmt.Errorf("%s: encrypted content hash mismatch", rel)
+			err = fmt.Errorf("%s: encrypted content hash mismatch", sp.show(rel))
 		case !macEqual(hex.EncodeToString(mac.Sum(nil)), en.ContentMAC) || n != en.Size:
-			err = fmt.Errorf("%s: decrypted content does not match", rel)
+			err = fmt.Errorf("%s: decrypted content does not match", sp.show(rel))
 		}
 	}
 	if err != nil {
-		e.record(false, rel, n, time.Since(start), err)
+		e.record(sp, false, rel, n, time.Since(start), err)
 		return err
 	}
 
@@ -212,9 +212,9 @@ func (e *Engine) download(sp *space, en proto.FileEntry) error {
 	if err != nil {
 		return err
 	}
-	e.record(false, rel, n, time.Since(start), nil)
+	e.record(sp, false, rel, n, time.Since(start), nil)
 	e.stats.FilesDown.Add(1)
-	e.log.Info("downloaded", "path", rel, "bytes", n, "version", en.Version, "dur", time.Since(start).Round(time.Millisecond))
+	e.log.Info("downloaded", "path", sp.show(rel), "bytes", n, "version", en.Version, "dur", time.Since(start).Round(time.Millisecond))
 	return e.st.Put(sp.id, rel, state.Entry{FileID: en.ID, Version: en.Version, Size: l.size, MTimeNs: l.mtimeNs,
 		MAC: en.ContentMAC, KV: kvOf(en.KeyVersion)})
 }
@@ -266,7 +266,7 @@ func (e *Engine) removeTree(sp *space, rel string) {
 	}
 	if os.Remove(sp.abs(rel)) == nil {
 		e.st.Delete(sp.id, rel)
-		e.log.Info("deleted local folder", "path", rel)
+		e.log.Info("deleted local folder", "path", sp.show(rel))
 	}
 }
 

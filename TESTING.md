@@ -23,6 +23,10 @@ databases and never touch `DB_NAME`.
 | Bandwidth limits | `TestRateLimit` | the rate is kept; no limit means no delay |
 | Selective sync | `TestSelectiveSync` | excluding a folder deletes nothing on the server and keeps unsynced edits; including it restores it |
 | Shared folders | `TestSharing` | invites, roles, private files stay private, a locally deleted shared folder is fetched again, removed members, deleting a share |
+| Vaults | `TestVault`, `TestVaultKey`, `TestVaultNames` | locking removes only local files and keeps changes that cannot upload; the server, log and history never see names; sharing, new password, recovery key, sign-out, delete forever |
+| Vaults in Explorer | `TestExplorerStatus`, `TestVaultShortcut` | a vault in a registered sync folder locks cleanly; the shortcut opens the right vault |
+| Missing sync folder | `TestMissingSyncFolder` | a sync folder that is gone at start deletes nothing on the server |
+| Stopping the watcher | `TestWatcherClose` | stopping never waits for the next file change (Windows) |
 | Windows of the client | `TestRenderWindows` | every window renders (`GOCD_RENDER_DIR=DIR` saves screenshots) |
 
 ## Manual test plans
@@ -131,8 +135,32 @@ On one computer, separate `--config-dir` and sync folders also work.
 8. Delete the share on A1 while it has files. *Expect:* refused. Empty it and
    try again. *Expect:* it is gone.
 
+### 10. Vaults
+
+1. On A1: **Vaults…**, create "Private". *Expect:* it is listed as locked, and
+   on Windows `Vaults\Private (locked)` appears in the sync folder.
+2. Double-click that shortcut. *Expect:* a password window in front. Enter a
+   wrong password (*expect* a message), then the right one. *Expect:* the folder
+   opens and the shortcut is gone.
+3. Put files in it, wait for the green ticks, and press **Lock**. *Expect:* the
+   folder goes and the shortcut is back; on A2 nothing was visible at any time.
+4. Unlock on A2. *Expect:* the same files.
+5. Open a file of the vault in Word, then lock. *Expect:* a message that a file
+   remains. Close Word, unlock and lock. *Expect:* nothing remains.
+6. Unlock, then press Win+L and sign back in after 20 seconds. *Expect:* locked.
+   Do the same with **Lock vaults after** at 5 minutes, leaving the computer.
+7. Unlock, then quit the client from the tray. *Expect:* no files in `Vaults`.
+   Repeat, but end the process in Task Manager. *Expect:* the files go when the
+   client starts again.
+8. With the client not running, double-click the shortcut. *Expect:* it starts
+   and asks for the password.
+9. **Share…** with `bob`. *Expect:* B lists the vault and needs the password.
+10. Unlock with the recovery key. *Expect:* it opens and offers a new password.
+11. Delete a file in the vault, then **Restore files…** → **Deleted files** →
+    **Delete forever**. *Expect:* it is gone from the list.
+
 ### Upgrading
 
 1. Back up the database, then upgrade the server only. *Expect:* migration
-   `0004` runs, and clients of the previous version keep syncing.
+   `0005` runs, and clients of the previous version keep syncing.
 2. Let the clients update. *Expect:* nothing is downloaded or uploaded again.

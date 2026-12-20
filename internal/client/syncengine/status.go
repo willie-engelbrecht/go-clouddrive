@@ -50,6 +50,9 @@ func (e *Engine) markAll() {
 	for _, sp := range e.spaces {
 		e.cf.Mark(sp.root, e.markDir(sp, ""))
 	}
+	for _, p := range e.shortcuts {
+		e.cf.Mark(p, true)
+	}
 }
 
 // markDir marks the items in folder rel and reports whether all of them are

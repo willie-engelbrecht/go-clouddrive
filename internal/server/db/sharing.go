@@ -15,20 +15,21 @@ var (
 	ErrBadShare    = errors.New("bad sharing request")
 )
 
-// CreateShare makes a shared space owned by userID. wrappedKey is its key
-// wrapped by the owner's master key.
-func (s *Store) CreateShare(ctx context.Context, userID int64, name string, wrappedKey []byte) (*proto.Space, error) {
-	sp := &proto.Space{Name: name, Kind: "shared", Role: "owner"}
+// CreateShare makes a shared space, or a vault, owned by userID.
+func (s *Store) CreateShare(ctx context.Context, userID int64, req proto.CreateShareRequest) (*proto.Space, error) {
+	sp := &proto.Space{Name: req.Name, Kind: "shared", Role: "owner", Vault: req.Vault}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO spaces(owner_user_id, name, kind) VALUES (?,?,'shared')`, userID, name)
+		res, err := tx.ExecContext(ctx, `INSERT INTO spaces(owner_user_id, name, kind, vault) VALUES (?,?,'shared',?)`, userID, req.Name, req.Vault)
 		if err != nil {
 			return err
 		}
 		sp.ID, _ = res.LastInsertId()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_members(space_id, user_id, role) VALUES (?,?,'owner')`, sp.ID, userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_members(space_id, user_id, role, vault_recovery) VALUES (?,?,'owner',?)`,
+			sp.ID, userID, nilIfEmpty(req.Recovery)); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO space_keys(space_id, user_id, version, wrapped_key) VALUES (?,?,1,?)`, sp.ID, userID, wrappedKey)
+		_, err = tx.ExecContext(ctx, `INSERT INTO space_keys(space_id, user_id, version, wrapped_key, sealed) VALUES (?,?,1,?,?)`,
+			sp.ID, userID, req.WrappedKey, req.Vault)
 		return err
 	})
 	return sp, err
@@ -49,7 +50,7 @@ func (s *Store) PublicKey(ctx context.Context, username string) ([]byte, error) 
 
 // Members lists who has access to a space, the owner first.
 func (s *Store) Members(ctx context.Context, spaceID int64) ([]proto.Member, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT u.id, u.username, m.role FROM space_members m JOIN users u ON u.id=m.user_id
+	rows, err := s.DB.QueryContext(ctx, `SELECT u.id, u.username, m.role, u.public_key FROM space_members m JOIN users u ON u.id=m.user_id
 		WHERE m.space_id=? ORDER BY m.role<>'owner', u.username`, spaceID)
 	if err != nil {
 		return nil, err
@@ -58,7 +59,7 @@ func (s *Store) Members(ctx context.Context, spaceID int64) ([]proto.Member, err
 	out := []proto.Member{}
 	for rows.Next() {
 		var m proto.Member
-		if err := rows.Scan(&m.UserID, &m.Username, &m.Role); err != nil {
+		if err := rows.Scan(&m.UserID, &m.Username, &m.Role, &m.PublicKey); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -145,6 +146,47 @@ func (s *Store) RemoveMember(ctx context.Context, spaceID, userID int64) error {
 		_, err = tx.ExecContext(ctx, `DELETE FROM space_keys WHERE space_id=? AND user_id=?`, spaceID, userID)
 		return err
 	})
+}
+
+// SetVaultPassword replaces a vault's password: the locked key of every
+// member. It fails with ErrConflict if the members changed meanwhile.
+func (s *Store) SetVaultPassword(ctx context.Context, spaceID int64, keys map[int64][]byte) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		ver, err := lockShare(ctx, tx, spaceID)
+		if err != nil {
+			return err
+		}
+		var members int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM space_members m JOIN spaces sp ON sp.id=m.space_id
+			WHERE m.space_id=? AND sp.vault=1`, spaceID).Scan(&members); err != nil {
+			return err
+		}
+		if members == 0 {
+			return ErrBadShare // not a vault
+		}
+		if members != len(keys) {
+			return ErrConflict
+		}
+		for uid, key := range keys {
+			// Sealing is randomized, so a row that exists always changes.
+			res, err := tx.ExecContext(ctx, `UPDATE space_keys SET wrapped_key=? WHERE space_id=? AND user_id=? AND version=? AND sealed=1`,
+				key, spaceID, uid, ver)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return ErrConflict
+			}
+		}
+		return nil
+	})
+}
+
+// SetVaultRecovery stores a member's recovery copy of a vault's key.
+func (s *Store) SetVaultRecovery(ctx context.Context, spaceID, userID int64, key []byte) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE space_members m JOIN spaces sp ON sp.id=m.space_id SET m.vault_recovery=?
+		WHERE m.space_id=? AND m.user_id=? AND sp.vault=1`, key, spaceID, userID)
+	return err
 }
 
 // DeleteShare removes a shared space that has no files left, with its

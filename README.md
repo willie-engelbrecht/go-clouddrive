@@ -27,7 +27,8 @@ File contents are encrypted on the client; the server only stores ciphertext.
   plaintext before a file is put in place.
 - Paths, sizes and timestamps are stored in plain text so the admin UI can show
   them. Files live in *spaces*: one personal space per user, and one for each
-  [shared folder](#shared-folders). Every space has its own key.
+  [shared folder](#shared-folders) and [vault](#vaults). Every space has its own
+  key. File and folder names in vaults are encrypted.
 
 ## Server
 
@@ -304,9 +305,9 @@ tools installed (not tested yet).
 The tray icon shows the state: synced, syncing, paused, offline or error.
 The menu has Start, Stop, Pause/Resume, Sync now, **Transfer history**
 (each upload and download with size, speed and time), **Performance** (speed,
-latency and total charts), **Shared folders**, **Restore files**,
-**Settings** (folder, synced folders, parallel transfers, speed limits, start
-at sign-in, passphrase, recovery key) and Sign in/Sign out. Signing out keeps your local
+latency and total charts), **Shared folders**, **Vaults**, **Restore files**,
+**Settings** (folder, synced folders, parallel transfers, speed limits, vault
+locking, start at sign-in, passphrase, recovery key) and Sign in/Sign out. Signing out keeps your local
 files.
 
 On Windows the sync folder is registered with the Cloud Files API (the
@@ -332,7 +333,8 @@ The server keeps earlier versions of changed files and all deleted files for
 they do use disk space. Tray menu → **Restore files…**:
 
 - **Deleted files**: search by name and press **Restore**. The file returns to
-  its old folder.
+  its old folder. **Delete forever** removes it and its earlier versions from
+  the server at once.
 - **Earlier versions**: choose a file in the sync folder and restore one of its
   earlier versions. The current content becomes a version itself, so a restore
   can be undone.
@@ -403,6 +405,54 @@ The client gets a member's public key from the server and does not verify it
 independently. A malicious server could hand out its own key at the moment you
 invite someone, and so read that folder.
 
+### Vaults
+
+A vault is a folder with its own password. Tray menu → **Vaults…** creates one.
+While it is locked its files are not on your computer: they exist only
+encrypted on the server. Unlocking downloads them to `Vaults/<name>` in the sync
+folder, where they sync like any other files.
+
+- **Unlock** with the password or your recovery key, in the **Vaults** window.
+  On Windows you can also double-click the shortcut `Vaults\<name> (locked)`,
+  which stands in for a locked vault. Unlocking needs the server.
+- **Lock** from the same window, or with **Lock vaults now** in the tray menu.
+  Vaults also lock when you quit or sign out; on Windows when the screen locks,
+  or when the computer was not used for 15 minutes; on Linux 15 minutes after
+  unlocking. **Settings → Lock vaults after** changes the time. After a crash or
+  shutdown they are locked at the next start.
+- Locking first uploads what changed, for up to a minute (10 seconds when
+  quitting), then removes the local files. A file that could not be uploaded, or
+  that a program has open, stays in `Vaults/<name>` in readable form, and you are
+  told so. Unlock the vault again to sync it.
+- **Sharing**: **Share…** invites other users, like a
+  [shared folder](#shared-folders). They also need the vault's password, which you
+  have to tell them yourself. Only the owner can change it.
+- **Recovery key**: it opens every vault of your account, also those shared with
+  you. After you make a *new* recovery key, unlock each vault once with its
+  password; until then only the previous recovery key opens it. An account whose
+  recovery key was made before vaults existed needs a new one first.
+
+What a vault does not do:
+
+- While it is unlocked, anything that runs under your account can read it.
+  Windows may keep traces, such as thumbnails or "recent files", and deleted
+  files can sometimes be recovered from a disk. Use disk encryption (BitLocker,
+  LUKS) against theft of the computer.
+- The server still sees the vault's own name, the folder structure, and sizes
+  and times of the files. It also sees when two files have the same name.
+- Moving existing files into a vault leaves their old copies in the trash for 30
+  days. Remove them with **Restore files… → Deleted files → Delete forever**
+  (the owner only). Database and volume backups are not changed by that.
+- A new password does not change the vault's key. It keeps out people who only
+  knew the old password, not someone who had the vault open and kept the key.
+- Names take about a third more room when encrypted, so the server's limit of 1024
+  characters per path is reached at roughly 600 to 700.
+
+The vault's key is encrypted with an Argon2id key from its password, and the
+result is sealed to each member's public key. The server and its backups
+therefore cannot be used to guess a weak password, and the passphrase alone
+does not open a vault.
+
 ### Recovery key
 
 The recovery key is shown once, when you first sign in. Print it or keep it in
@@ -425,6 +475,7 @@ gocd [--config-dir DIR] status
 gocd [--config-dir DIR] logout
 gocd [--config-dir DIR] change-passphrase [--reencrypt]
 gocd [--config-dir DIR] recovery-key          make a new recovery key
+gocd [--config-dir DIR] open-vault ID         ask for a vault's password in the tray app
 ```
 
 The passphrase is read from the terminal, or from `GOCD_PASSPHRASE`.
@@ -432,6 +483,7 @@ Configuration lives in the OS config dir (`%AppData%\GoCloudDrive`,
 `~/.config/GoCloudDrive`). Secrets go into the OS keyring when one is available
 (`GOCD_NO_KEYRING=1` uses a 0600 file instead). `status` reads the local
 database, so it only works while no client is running for that config dir.
+Vaults stay locked in headless mode.
 
 ### Changing the passphrase
 

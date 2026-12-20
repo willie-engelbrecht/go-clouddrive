@@ -120,7 +120,23 @@ func (c *Client) Invite(ctx context.Context, space int64, username, role string)
 	}
 	c.mu.Lock()
 	keys := c.secrets.Keys[space]
+	spaces := c.spaces
 	c.mu.Unlock()
+	for _, sp := range spaces {
+		if sp.ID == space && sp.Vault {
+			// Not the key stored here: the vault's password may have changed
+			// since. What is shared is still locked by the password.
+			k, err := api.GetKeys(ctx)
+			if err != nil {
+				return err
+			}
+			locked, err := c.lockedVaultKey(k, nil, space)
+			if err != nil {
+				return err
+			}
+			keys = map[int64][]byte{1: locked}
+		}
+	}
 	if len(keys) == 0 {
 		return errors.New("this device does not have the folder's key yet; try again in a minute")
 	}

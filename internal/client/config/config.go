@@ -27,6 +27,10 @@ type Config struct {
 	DownloadLimitKBps int      `json:"download_limit_kbps,omitempty"` // 0 = unlimited
 	Excluded          []string `json:"excluded,omitempty"`            // top-level folders not synced here (selective sync)
 
+	// VaultLockMinutes locks vaults when the computer was not used for this
+	// long; 0 never does.
+	VaultLockMinutes int `json:"vault_lock_minutes"`
+
 	// MustChangePassphrase is set after signing in with the recovery key:
 	// the user has to choose a new passphrase.
 	MustChangePassphrase bool `json:"must_change_passphrase,omitempty"`
@@ -54,7 +58,7 @@ func Load(dir string) (*Config, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	c := &Config{SyncDir: DefaultSyncDir(), UploadWorkers: 4, DownloadWorkers: 4, AutoStart: true, AutoUpdate: true, dir: dir}
+	c := &Config{SyncDir: DefaultSyncDir(), UploadWorkers: 4, DownloadWorkers: 4, AutoStart: true, AutoUpdate: true, VaultLockMinutes: 15, dir: dir}
 	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil

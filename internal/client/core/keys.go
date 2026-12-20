@@ -55,7 +55,7 @@ func (c *Client) unlockKeys(ctx context.Context, api *apiclient.Client, spaces [
 	if first {
 		upload.Salt, upload.WrappedMasterKey = k.Salt, k.WrappedMasterKey
 		recovery = gcrypto.NewRecoveryKey()
-		if upload.RecoverySalt, upload.RecoveryWrappedMasterKey, err = wrapRecovery(recovery, master); err != nil {
+		if upload.RecoverySalt, upload.RecoveryWrappedMasterKey, upload.RecoveryPublicKey, err = wrapRecovery(recovery, master); err != nil {
 			return nil, err
 		}
 	}
@@ -133,11 +133,12 @@ func buildSecrets(k *proto.Keys, master []byte, spaces []proto.Space) (*config.S
 	return sec, upload, nil
 }
 
-func wrapRecovery(recovery string, master []byte) (salt, wrapped []byte, err error) {
+func wrapRecovery(recovery string, master []byte) (salt, wrapped, pub []byte, err error) {
 	rk, _ := gcrypto.NormalizeRecoveryKey(recovery)
 	salt = gcrypto.NewSalt()
 	wrapped, err = gcrypto.Wrap(gcrypto.DeriveKEK(rk, salt), master)
-	return salt, wrapped, err
+	pub, _ = gcrypto.RecoveryKeyPair(rk)
+	return salt, wrapped, pub, err
 }
 
 // unlockMaster asks for the passphrase until it unwraps the master key. The
@@ -318,7 +319,7 @@ func (c *Client) CreateRecoveryKey(ctx context.Context, p Prompter) (string, err
 	}
 	recovery := gcrypto.NewRecoveryKey()
 	upload := &proto.Keys{}
-	if upload.RecoverySalt, upload.RecoveryWrappedMasterKey, err = wrapRecovery(recovery, master); err != nil {
+	if upload.RecoverySalt, upload.RecoveryWrappedMasterKey, upload.RecoveryPublicKey, err = wrapRecovery(recovery, master); err != nil {
 		return "", err
 	}
 	c.mu.Lock()
@@ -412,7 +413,7 @@ func (c *Client) ChangePassphrase(ctx context.Context, p Prompter, pass string, 
 		}
 	}
 	recovery := gcrypto.NewRecoveryKey()
-	if kc.RecoverySalt, kc.RecoveryWrappedMasterKey, err = wrapRecovery(recovery, master); err != nil {
+	if kc.RecoverySalt, kc.RecoveryWrappedMasterKey, kc.RecoveryPublicKey, err = wrapRecovery(recovery, master); err != nil {
 		return "", err
 	}
 	for _, sp := range spaces {

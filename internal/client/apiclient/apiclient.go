@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -82,6 +83,7 @@ type Client struct {
 	session atomic.Value // string
 	hc      *http.Client
 	Counter Counter
+	names   sync.Map // vault id -> *gcrypto.Names, see names.go
 
 	upLimit, downLimit rateLimit
 }
@@ -298,31 +300,56 @@ func (c *Client) ChangeKeys(ctx context.Context, k *proto.KeyChange) error {
 // OldKeyFiles lists files of a space still encrypted with an older key.
 func (c *Client) OldKeyFiles(ctx context.Context, space, after int64) ([]proto.FileEntry, error) {
 	var out []proto.FileEntry
-	return out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/old-key-files?after=%d&limit=200", space, after), nil, &out)
+	err := c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/old-key-files?after=%d&limit=200", space, after), nil, &out)
+	return c.decEntries(space, out), err
 }
 
 // Versions lists the kept earlier contents of a file, newest first.
 func (c *Client) Versions(ctx context.Context, space int64, path string) ([]proto.FileVersion, error) {
+	path, err := c.encPath(space, path)
+	if err != nil {
+		return nil, err
+	}
 	var out []proto.FileVersion
-	return out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/versions?%s", space, url.Values{"path": {path}}.Encode()), nil, &out)
+	err = c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/versions?%s", space, url.Values{"path": {path}}.Encode()), nil, &out)
+	return c.decVersions(space, out, ""), err
 }
 
 // Trash lists deleted files that can be restored; q filters by path.
 func (c *Client) Trash(ctx context.Context, space int64, q string) ([]proto.FileVersion, error) {
+	v := url.Values{"q": {q}}
+	if c.namesOf(space) != nil {
+		v = url.Values{"limit": {"5000"}} // filtered by decVersions
+	}
 	var out []proto.FileVersion
-	return out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/trash?%s", space, url.Values{"q": {q}}.Encode()), nil, &out)
+	err := c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/trash?%s", space, v.Encode()), nil, &out)
+	return c.decVersions(space, out, q), err
+}
+
+// DeleteForever removes a file in the trash and its earlier versions.
+func (c *Client) DeleteForever(ctx context.Context, space, versionID int64) error {
+	return c.doJSON(ctx, "DELETE", fmt.Sprintf("/spaces/%d/trash/%d", space, versionID), nil, nil)
 }
 
 // Restore makes a version the current content again (at its own path, or
 // at to).
 func (c *Client) Restore(ctx context.Context, space, versionID int64, to string) (*proto.FileEntry, error) {
+	to, err := c.encPath(space, to)
+	if err != nil {
+		return nil, err
+	}
 	var out proto.FileEntry
-	return &out, c.doJSON(ctx, "POST", fmt.Sprintf("/spaces/%d/restore", space), proto.RestoreRequest{VersionID: versionID, Path: to}, &out)
+	if err := c.doJSON(ctx, "POST", fmt.Sprintf("/spaces/%d/restore", space), proto.RestoreRequest{VersionID: versionID, Path: to}, &out); err != nil {
+		return nil, err
+	}
+	return c.decEntry(space, &out)
 }
 
 func (c *Client) Changes(ctx context.Context, space, since int64) (*proto.ChangesResponse, error) {
 	var out proto.ChangesResponse
-	return &out, c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/changes?since=%d&limit=1000", space, since), nil, &out)
+	err := c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/changes?since=%d&limit=1000", space, since), nil, &out)
+	out.Entries = c.decEntries(space, out.Entries)
+	return &out, err
 }
 
 // UploadInfo describes an encrypted file to upload.
@@ -343,6 +370,19 @@ type UploadInfo struct {
 // that is an io.ReaderAt (a file) goes in chunks that survive a dropped
 // connection.
 func (c *Client) Upload(ctx context.Context, space int64, info UploadInfo, body io.Reader) (*proto.FileEntry, error) {
+	p, err := c.encPath(space, info.Path)
+	if err != nil {
+		return nil, err
+	}
+	info.Path = p
+	e, err := c.upload(ctx, space, info, body)
+	if err != nil {
+		return nil, err
+	}
+	return c.decEntry(space, e)
+}
+
+func (c *Client) upload(ctx context.Context, space int64, info UploadInfo, body io.Reader) (*proto.FileEntry, error) {
 	if ra, ok := body.(io.ReaderAt); ok && info.CipherSize > ResumableThreshold {
 		e, err := c.uploadResumable(ctx, space, info, ra)
 		if s := StatusOf(err); s != http.StatusNotFound && s != http.StatusMethodNotAllowed {
@@ -468,17 +508,34 @@ func (c *Client) Download(ctx context.Context, space, fileID, version int64) (io
 }
 
 func (c *Client) Delete(ctx context.Context, space int64, path string, baseVersion int64) error {
+	path, err := c.encPath(space, path)
+	if err != nil {
+		return err
+	}
 	q := url.Values{"path": {path}, "base_version": {strconv.FormatInt(baseVersion, 10)}}
 	return c.doJSON(ctx, "DELETE", fmt.Sprintf("/spaces/%d/files?%s", space, q.Encode()), nil, nil)
 }
 
 func (c *Client) Mkdir(ctx context.Context, space int64, path string) error {
+	path, err := c.encPath(space, path)
+	if err != nil {
+		return err
+	}
 	return c.doJSON(ctx, "POST", fmt.Sprintf("/spaces/%d/mkdir", space), proto.MkdirRequest{Path: path}, nil)
 }
 
 func (c *Client) Move(ctx context.Context, space int64, from, to string, baseVersion int64) (*proto.MoveResponse, error) {
+	from, err := c.encPath(space, from)
+	if err != nil {
+		return nil, err
+	}
+	if to, err = c.encPath(space, to); err != nil {
+		return nil, err
+	}
 	var out proto.MoveResponse
-	return &out, c.doJSON(ctx, "POST", fmt.Sprintf("/spaces/%d/move", space), proto.MoveRequest{From: from, To: to, BaseVersion: baseVersion}, &out)
+	err = c.doJSON(ctx, "POST", fmt.Sprintf("/spaces/%d/move", space), proto.MoveRequest{From: from, To: to, BaseVersion: baseVersion}, &out)
+	out.Entries = c.decEntries(space, out.Entries)
+	return &out, err
 }
 
 // Events connects the change notification WebSocket and delivers events

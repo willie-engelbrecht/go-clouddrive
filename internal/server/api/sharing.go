@@ -21,6 +21,8 @@ func (a *API) sharingRoutes(mux *http.ServeMux, p string) {
 	mux.HandleFunc("GET "+p+"/spaces/{sid}/members", a.auth(a.space(false, a.members)))
 	mux.HandleFunc("POST "+p+"/spaces/{sid}/members", a.auth(a.space(false, a.owner(a.addMember))))
 	mux.HandleFunc("DELETE "+p+"/spaces/{sid}/members/{uid}", a.auth(a.space(false, a.removeMember)))
+	mux.HandleFunc("PUT "+p+"/spaces/{sid}/vault-password", a.auth(a.space(false, a.owner(a.vaultPassword))))
+	mux.HandleFunc("PUT "+p+"/spaces/{sid}/vault-recovery", a.auth(a.space(false, a.vaultRecovery)))
 	mux.HandleFunc("DELETE "+p+"/spaces/{sid}", a.auth(a.space(false, a.owner(a.deleteShare))))
 }
 
@@ -28,7 +30,7 @@ func (a *API) sharingRoutes(mux *http.ServeMux, p string) {
 func (a *API) owner(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if spaceOf(r).Access.Role != "owner" {
-			writeErr(w, http.StatusForbidden, "only the owner of the shared folder can do this")
+			writeErr(w, http.StatusForbidden, "only the owner of the folder can do this")
 			return
 		}
 		next(w, r)
@@ -53,8 +55,8 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || utf8.RuneCountInString(name) > 100 || len(req.WrappedKey) == 0 || len(req.WrappedKey) > 256 {
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" || utf8.RuneCountInString(req.Name) > 100 || len(req.WrappedKey) == 0 || len(req.WrappedKey) > 256 || len(req.Recovery) > 256 {
 		writeErr(w, http.StatusBadRequest, "a name of at most 100 characters is needed")
 		return
 	}
@@ -67,7 +69,7 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "read-only")
 		return
 	}
-	sp, err := a.Store.CreateShare(r.Context(), s.UserID, name, req.WrappedKey)
+	sp, err := a.Store.CreateShare(r.Context(), s.UserID, req)
 	if err != nil {
 		writeDBErr(w, err)
 		return
@@ -75,6 +77,41 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 	slog.Info("shared folder created", "space", sp.ID, "user", s.UserID)
 	a.Hub.NotifyUser(s.UserID)
 	writeJSON(w, http.StatusOK, sp)
+}
+
+// vaultPassword stores a vault's key locked by a new password.
+func (a *API) vaultPassword(w http.ResponseWriter, r *http.Request) {
+	var req proto.VaultPasswordRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	for _, k := range req.Keys {
+		if len(k) <= gcrypto.KeySize || len(k) > 256 {
+			writeErr(w, http.StatusBadRequest, "bad sealed key")
+			return
+		}
+	}
+	if err := a.Store.SetVaultPassword(r.Context(), spaceOf(r).ID, req.Keys); err != nil {
+		writeShareErr(w, err)
+		return
+	}
+	slog.Info("vault password changed", "space", spaceOf(r).ID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) vaultRecovery(w http.ResponseWriter, r *http.Request) {
+	var req proto.VaultRecoveryRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil ||
+		len(req.Recovery) <= gcrypto.KeySize || len(req.Recovery) > 256 {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := a.Store.SetVaultRecovery(r.Context(), spaceOf(r).ID, session(r).UserID, req.Recovery); err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) publicKey(w http.ResponseWriter, r *http.Request) {

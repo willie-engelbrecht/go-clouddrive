@@ -27,12 +27,20 @@ func (a *App) buildRestore(w fyne.Window) {
 	// Deleted files, per space.
 	var ids []int64
 	var names []string
+	var owned []bool
+	locked := map[int64]bool{} // their file names cannot be read
+	for _, v := range a.c.Vaults() {
+		locked[v.ID] = !v.Unlocked
+	}
 	for _, sp := range a.c.Spaces() {
+		if locked[sp.ID] {
+			continue
+		}
 		n := "My files"
 		if sp.Kind != "personal" {
 			n = fmt.Sprintf("%d. %s", len(ids), sp.Name)
 		}
-		ids, names = append(ids, sp.ID), append(names, n)
+		ids, names, owned = append(ids, sp.ID), append(names, n), append(owned, sp.Role == "owner")
 	}
 	where := widget.NewSelect(names, nil)
 	search := widget.NewEntry()
@@ -42,6 +50,7 @@ func (a *App) buildRestore(w fyne.Window) {
 		func(v proto.FileVersion) string {
 			return fmt.Sprintf("%s   (%s, deleted %s)", v.Path, humanBytes(v.Size), when(v.ReplacedAt))
 		})
+	trash.forever = func() bool { i := where.SelectedIndex(); return i >= 0 && owned[i] }
 	loadTrash = func() {
 		i, q := where.SelectedIndex(), search.Text
 		if i < 0 {
@@ -122,6 +131,12 @@ func (a *App) buildRestore(w fyne.Window) {
 		where.SetSelectedIndex(0)
 	} else {
 		msg.SetText("Sign in to restore files.")
+		return
+	}
+	for _, l := range locked {
+		if l {
+			msg.SetText("Unlock a vault to see its files here.")
+		}
 	}
 }
 
@@ -131,6 +146,9 @@ type versionList struct {
 	list  *widget.List
 	empty *widget.Label
 	view  fyne.CanvasObject
+
+	// forever, if set, says whether files can be deleted for good.
+	forever func() bool
 }
 
 func (l *versionList) set(rows []proto.FileVersion, none string) {
@@ -148,13 +166,31 @@ func (a *App) versionList(msg *widget.Label, space func() int64, reload func(), 
 		func() fyne.CanvasObject {
 			lb := widget.NewLabel("")
 			lb.Truncation = fyne.TextTruncateEllipsis
-			return container.NewBorder(nil, nil, nil, widget.NewButton("Restore", nil), lb)
+			return container.NewBorder(nil, nil, nil, container.NewHBox(widget.NewButton("Restore", nil), widget.NewButton("Delete forever", nil)), lb)
 		},
 		func(i widget.ListItemID, o fyne.CanvasObject) {
 			v := l.rows[i]
 			c := o.(*fyne.Container)
 			c.Objects[0].(*widget.Label).SetText(text(v))
-			c.Objects[1].(*widget.Button).OnTapped = func() {
+			buttons := c.Objects[1].(*fyne.Container)
+			del := buttons.Objects[1].(*widget.Button)
+			del.Hidden = l.forever == nil || !l.forever()
+			del.OnTapped = func() {
+				sid := space()
+				a.confirm("Delete forever", fmt.Sprintf("Delete %q and its earlier versions from the server for good?\n"+
+					"Copies in the server's own backups are not affected.", v.Path), func() {
+					a.call(func(ctx context.Context) error { return a.c.API().DeleteForever(ctx, sid, v.ID) }, func(err error) {
+						if err != nil {
+							msg.SetText("Could not delete: " + err.Error())
+							return
+						}
+						msg.SetText("Deleted for good.")
+						reload()
+					})
+				})
+			}
+			buttons.Refresh()
+			buttons.Objects[0].(*widget.Button).OnTapped = func() {
 				sid := space()
 				msg.SetText("Restoring…")
 				a.call(func(ctx context.Context) error { _, err := a.c.API().Restore(ctx, sid, v.ID, ""); return err }, func(err error) {

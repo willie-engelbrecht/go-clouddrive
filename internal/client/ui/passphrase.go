@@ -210,6 +210,9 @@ func (a *App) showRecoveryKeyThen(key, intro string, closed func()) {
 	if intro != "" {
 		text = intro + "\n\n" + text
 	}
+	if len(a.c.Vaults()) > 0 {
+		text += "\n\nUnlock each of your vaults once, so that this key opens them too. Keep your previous recovery key until then."
+	}
 	info := widget.NewLabel(text)
 	info.Wrapping = fyne.TextWrapWord
 	keyLabel := widget.NewLabelWithStyle(key, fyne.TextAlignCenter, fyne.TextStyle{Monospace: true, Bold: true})

@@ -56,6 +56,7 @@ type Space struct {
 	Role     string `json:"role"` // owner | editor | viewer
 	Seq      int64  `json:"seq"`
 	ReadOnly bool   `json:"read_only"`
+	Vault    bool   `json:"vault,omitempty"` // a shared space that also needs a password
 }
 
 // Keys holds a user's wrapped key material. []byte fields are base64 in JSON.
@@ -75,12 +76,14 @@ type Keys struct {
 	RecoveryWrappedMasterKey []byte `json:"recovery_wrapped_master_key,omitempty"`
 	PublicKey                []byte `json:"public_key,omitempty"`
 	WrappedPrivateKey        []byte `json:"wrapped_private_key,omitempty"` // by the master key
+	RecoveryPublicKey        []byte `json:"recovery_public_key,omitempty"` // derived from the recovery key, for vaults
 
 	// Sent by the server only (PUT /keys ignores them).
 	SpaceKeyVersions map[int64]map[int64][]byte `json:"space_key_versions,omitempty"` // space id -> version -> wrapped key
 	SealedSpaceKeys  map[int64]map[int64][]byte `json:"sealed_space_keys,omitempty"`  // as above, sealed to PublicKey (shared with the user)
 	CurrentVersions  map[int64]int64            `json:"current_versions,omitempty"`   // space id -> version new uploads use
 	OldFiles         map[int64]int64            `json:"old_files,omitempty"`          // space id -> live files under an older version
+	VaultRecovery    map[int64][]byte           `json:"vault_recovery,omitempty"`     // space id -> the user's VaultRecovery copy
 	Epoch            int64                      `json:"epoch"`                        // changes whenever the passphrase or keys change
 	ChangeRequested  string                     `json:"change_requested,omitempty"`   // "passphrase" or "reencrypt": an admin asked for a change
 }
@@ -98,6 +101,7 @@ type KeyChange struct {
 	WrappedPrivateKey        []byte `json:"wrapped_private_key,omitempty"` // the same private key, wrapped by the new master key
 	RecoverySalt             []byte `json:"recovery_salt,omitempty"`       // a new recovery key; none clears it
 	RecoveryWrappedMasterKey []byte `json:"recovery_wrapped_master_key,omitempty"`
+	RecoveryPublicKey        []byte `json:"recovery_public_key,omitempty"`
 }
 
 // FileEntry is the server's view of one path in a space.
@@ -134,6 +138,25 @@ type FileVersion struct {
 type CreateShareRequest struct {
 	Name       string `json:"name"`
 	WrappedKey []byte `json:"wrapped_key"`
+
+	// For a vault WrappedKey is the key locked by the vault's password and
+	// sealed to the owner's public key. Recovery is the copy for the owner's
+	// recovery key: the public key it is sealed to, then the sealed key.
+	Vault    bool   `json:"vault,omitempty"`
+	Recovery []byte `json:"recovery,omitempty"`
+}
+
+// VaultPasswordRequest replaces a vault's password (PUT
+// /spaces/{sid}/vault-password, owner only): for every member the key locked
+// by the new password, sealed to their public key.
+type VaultPasswordRequest struct {
+	Keys map[int64][]byte `json:"keys"` // user id -> sealed locked key
+}
+
+// VaultRecoveryRequest stores the caller's own recovery copy of a vault's
+// key (PUT /spaces/{sid}/vault-recovery).
+type VaultRecoveryRequest struct {
+	Recovery []byte `json:"recovery"`
 }
 
 // PublicKey is what GET /users/{name}/public-key returns.
@@ -146,6 +169,8 @@ type Member struct {
 	UserID   int64  `json:"user_id"`
 	Username string `json:"username"`
 	Role     string `json:"role"` // owner | editor | viewer
+
+	PublicKey []byte `json:"public_key,omitempty"`
 }
 
 // AddMemberRequest shares a folder with a user, or changes a member's role

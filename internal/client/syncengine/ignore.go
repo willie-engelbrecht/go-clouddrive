@@ -84,6 +84,8 @@ func (s *space) skip(rel string) bool {
 	return r != nil && r.match(rel)
 }
 
+func rulesKey(space int64) string { return "rules/" + strconv.FormatInt(space, 10) }
+
 // loadRules reads the space's ignore file. If the rules differ from those
 // last used, it forgets the change cursor so files no longer ignored are
 // fetched, and reports true so the caller rescans the folder.
@@ -94,7 +96,7 @@ func (e *Engine) loadRules(sp *space) bool {
 	sum := sha256.Sum256([]byte(strings.Join(r.names, "\n") + "\x00" + strings.Join(r.paths, "\n") + "\x00" + strings.Join(r.skip, "\n")))
 	id := hex.EncodeToString(sum[:])
 	sp.rules.Store(r)
-	key := "rules/" + strconv.FormatInt(sp.id, 10)
+	key := rulesKey(sp.id)
 	prev := e.st.GetMeta(key)
 	if prev == id {
 		return false
