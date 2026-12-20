@@ -1,0 +1,55 @@
+{{define "content"}}
+{{$st := .Data.Status}}
+<p><a href="/admin/backups">← Backups</a></p>
+{{if eq $st.Job "restore"}}
+<div class="card"><span class="badge" data-running>restoring</span>
+  {{if $st.Total}}{{gb10 $st.Done}} of {{gb10 $st.Total}} fetched.{{else}}Preparing…{{end}} This page updates by itself.</div>
+{{else if eq $st.Job "backup"}}
+<div class="card"><span class="badge" data-running>backing up</span> A restore can start once the backup is done.</div>
+{{end}}
+{{with $st.RestoreMsg}}<div class="flash {{if $st.RestoreErr}}err{{else}}ok{{end}}">{{.}}</div>{{end}}
+{{with .Data.ListErr}}<div class="flash err">The snapshots cannot be listed: {{.}}</div>{{end}}
+{{if .Data.Snapshots}}
+<div class="card">
+  <h2>Restore files into a folder</h2>
+  <p>The files that a user, or a shared folder, had at the time of the snapshot are copied into a new folder <strong>{{.Data.Folder}}</strong> in the same place. Their devices then download them like any other new files. Nothing that exists now is changed.</p>
+  <form method="post" action="/admin/backups/restore" class="settings">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="what" value="files">
+    <label>Snapshot<select name="snapshot">{{range .Data.Snapshots}}<option value="{{.Name}}">{{datetime .Time}}</option>{{end}}</select></label>
+    <label>Whose files<select name="space">
+      {{range .Data.Spaces}}{{if not .Vault}}<option value="{{.ID}}">{{if eq .Kind "personal"}}{{.Owner}}{{else}}Shared folder “{{.Name}}” (of {{.Owner}}){{end}} – {{.Files}} files now</option>{{end}}{{end}}
+    </select><span>Vaults are not listed: their file names are encrypted, so the server cannot restore them into a folder.</span></label>
+    <label>Only this folder (optional)<input name="folder" maxlength="1000" placeholder="Documents/Taxes"></label>
+    <button type="submit">Restore files</button>
+  </form>
+  <p class="muted">The server cannot read the files: they stay encrypted with the users' own keys, and only their devices can open them.</p>
+</div>
+<div class="card">
+  <h2>Fetch missing files</h2>
+  <p>If a disk with stored files was lost, this fetches every file that the server's database knows but its volumes lack, from the chosen snapshot.</p>
+  <form method="post" action="/admin/backups/restore" class="row">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="what" value="missing">
+    <select name="snapshot">{{range .Data.Snapshots}}<option value="{{.Name}}">{{datetime .Time}}</option>{{end}}</select>
+    <button class="ghost" type="submit">Fetch missing files</button>
+  </form>
+</div>
+<div class="card">
+  <h2>Restore the whole server</h2>
+  {{if .Data.Empty}}
+  <p>Replaces this server's database with the snapshot's, then fetches all files. Use it on a new server after the old one was lost.
+  Afterwards, sign in with an administrator account of the restored server, and sign out and in again on every client.</p>
+  <form method="post" action="/admin/backups/restore" class="settings">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="what" value="server">
+    <label>Snapshot<select name="snapshot">{{range .Data.Snapshots}}<option value="{{.Name}}">{{datetime .Time}} ({{bytes .DBSize}} database)</option>{{end}}</select></label>
+    <label class="check"><input type="checkbox" name="confirm">Replace this server's database</label>
+    <button class="danger" type="submit">Restore the whole server</button>
+  </form>
+  {{else}}
+  <p class="muted">Only a server without files can be restored as a whole, so that nothing is lost by mistake. To recover from a lost server, set up a new one, enter the cloud backup settings and the backup key there, and restore it on this page.</p>
+  {{end}}
+</div>
+{{else if not .Data.ListErr}}
+<div class="card"><p>There is no snapshot in the bucket yet.</p></div>
+{{end}}
+<script src="/static/backups.js?v={{assetVersion}}"></script>
+{{end}}

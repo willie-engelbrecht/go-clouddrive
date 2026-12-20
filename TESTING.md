@@ -18,8 +18,9 @@ databases and never touch `DB_NAME`.
 | Recovery key | `TestRecoveryKey`, `TestSealOpen` | sign in without the passphrase; a new key replaces the old one |
 | Passphrase change | `TestChangePassphraseReencrypt` | other devices need the new passphrase; files are re-encrypted |
 | Database backup | `TestBackupRestore` | a dump loads into an empty database with the same rows |
-| Cloud backup | `TestS3Backup`, `TestS3LargeFile` | snapshots share files; what no snapshot needs is deleted, with its hidden versions; damaged files are reported; a failed backup loses nothing; the limit holds; a snapshot restores |
-| Backups page | `TestBackupsPage` | settings are tested before they are saved; the secret key is never shown |
+| Cloud backup | `TestS3Backup`, `TestS3LargeFile`, `TestDue` | everything in the bucket is encrypted with the backup key; another key is refused; snapshots share files; one snapshot per day is kept; what no snapshot needs is deleted, with its hidden versions; unencrypted backups go; damaged files are reported; a failed backup loses nothing; the limit holds; daily and continuous timing |
+| Cloud restore | `TestS3Restore` | files return into `Restore dd-mm-yyyy` and decrypt on the client; a folder only; vaults refused; missing files are fetched; a whole server is restored into an empty one, which never backs up over the backups first |
+| Backups page | `TestBackupsPage` | settings are tested before they are saved; a backup key is made and shown once; the secret key is never shown |
 | Resumable uploads | `TestResumableUpload`, `TestResumableUploadClient` | wrong offsets, early commits, conflicts and bad hashes are refused; an upload survives cut connections |
 | Ignore rules | `TestRules`, `TestIgnoreFile` | pattern matching; ignored files stay local until the rule is removed |
 | Bandwidth limits | `TestRateLimit` | the rate is kept; no limit means no delay |
@@ -161,27 +162,43 @@ On one computer, separate `--config-dir` and sync folders also work.
 11. Delete a file in the vault, then **Restore files…** → **Deleted files** →
     **Delete forever**. *Expect:* it is gone from the list.
 
-### 11. Cloud backup
+### 11. Cloud backup and restore
 
 The automated tests use a stand-in for the storage. To run one against a real
 bucket: `GOCD_TEST_S3="https://s3.REGION.backblazeb2.com BUCKET KEY_ID SECRET"
-go test ./internal/server -run TestS3LargeFile`.
+go test ./internal/server -run TestS3LargeFile`. It uses the folder
+`gocd-test` and empties it afterwards.
+
+Use a test bucket, or a different **folder** than the real one.
 
 1. Set up a Backblaze bucket as the [README](README.md#backups) says. First
    enter a wrong application key. *Expect:* "Not saved", with the reason.
-2. Enter the right one. *Expect:* "the bucket works", and within a minute the
-   backup runs and then shows one snapshot.
-3. Press **Back up now**. *Expect:* a second snapshot within seconds, with
-   little uploaded.
-4. Set **Storage limit** below what is stored and back up. *Expect:* it fails
-   and says so. Set it back.
-5. Keep 1 snapshot and back up. *Expect:* the bucket on Backblaze, with hidden
-   files shown, has one folder below `snapshots/`.
-6. Restore to an empty test server as the README says, and sign in with a
-   client. *Expect:* all files arrive and open.
+2. Enter the right one. *Expect:* the new backup key is shown. Save it. Within
+   a minute the first backup runs and shows one snapshot.
+3. On Backblaze, open the bucket's files. *Expect:* `key-check`, `files/` and
+   `snapshots/`; download a file from `files/`: it is unreadable.
+4. Choose **Continuously**, save, and add a file on a client. *Expect:* within
+   about 2 minutes "Last backup just now"; the snapshot table still has one
+   row for today.
+5. Choose **Daily** at a time 5 minutes from now. *Expect:* a backup at that
+   time and not before.
+6. Set **Storage limit** below what is stored and press **Back up now**.
+   *Expect:* it fails and says so. Set it back.
+7. Delete a folder on a client and wait for a backup. **Restore…** → choose a
+   snapshot from before, the user, and that folder's name → **Restore files**.
+   *Expect:* on the client a folder `Restore dd-mm-yyyy` with the folder in
+   it, and the files open.
+8. On the server, stop the container, move one file out of the data folder
+   (any file in `ab/cd/` below it), start it, and press **Fetch missing
+   files**. *Expect:* "Fetched 1 of …", and the file is back.
+9. Whole server: start a second, empty test server with its own database.
+   Enter the same bucket, folder and the backup key, with **Only when I press
+   Back up now**. **Restore…** → **Restore the whole server**. *Expect:*
+   afterwards the admin UI wants the old administrator's password, and a
+   client signed in to this server gets all files.
 
 ### Upgrading
 
 1. Back up the database, then upgrade the server only. *Expect:* migration
-   `0006` runs, and clients of the previous version keep syncing.
+   `0006` and `0007` run, and clients of the previous version keep syncing.
 2. Let the clients update. *Expect:* nothing is downloaded or uploaded again.

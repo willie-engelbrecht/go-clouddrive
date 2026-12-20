@@ -95,7 +95,7 @@ var assetVersion = func() string {
 
 func New(store *db.Store, m *metrics.Metrics, secure bool, inst Install) (*Admin, error) {
 	a := &Admin{Store: store, Metrics: m, SecureTLS: secure, Install: inst, pages: map[string]*template.Template{}}
-	for _, name := range []string{"dashboard", "users", "tokens", "devices", "volumes", "backups", "transfers", "install"} {
+	for _, name := range []string{"dashboard", "users", "tokens", "devices", "volumes", "backups", "restore", "transfers", "install"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -137,6 +137,9 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/backups", a.auth(a.backupNow))
 	mux.HandleFunc("POST /admin/backups/s3", a.auth(a.saveS3))
 	mux.HandleFunc("POST /admin/backups/s3/run", a.auth(a.runS3))
+	mux.HandleFunc("POST /admin/backups/s3/key", a.auth(a.showKey))
+	mux.HandleFunc("GET /admin/backups/restore", a.auth(a.restorePage))
+	mux.HandleFunc("POST /admin/backups/restore", a.auth(a.restore))
 	mux.HandleFunc("GET /admin/backups/{name}", a.auth(a.downloadBackup))
 	mux.HandleFunc("POST /admin/volumes/{id}", a.auth(a.updateVolume))
 	mux.HandleFunc("POST /admin/volumes/{id}/delete", a.auth(a.deleteVolume))
@@ -241,6 +244,9 @@ func (a *Admin) render(w http.ResponseWriter, r *http.Request, name, title strin
 	p.TokenFor, _ = strconv.ParseInt(r.URL.Query().Get("new_user"), 10, 64)
 	if name == "dashboard" {
 		p.Nav = "dash"
+	}
+	if name == "restore" {
+		p.Nav = "backups"
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := a.pages[name].ExecuteTemplate(w, "layout", p); err != nil {

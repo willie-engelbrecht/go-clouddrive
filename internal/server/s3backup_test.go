@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,9 +25,9 @@ import (
 
 	"go-clouddrive/internal/server"
 	"go-clouddrive/internal/server/backup"
-	"go-clouddrive/internal/server/config"
 	"go-clouddrive/internal/server/db"
 	"go-clouddrive/internal/shared/gcrypto"
+	"go-clouddrive/internal/shared/proto"
 )
 
 // s3Backup makes one backup and returns the state it recorded. Snapshots are
@@ -40,7 +39,7 @@ func s3Backup(t *testing.T, srv *server.Server, cfg *db.S3Backup) backup.State {
 	if err := srv.Store.SaveS3Backup(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.S3.Backup(ctx, cfg); err != nil {
+	if err := srv.S3.Backup(ctx, cfg, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := srv.Store.GetS3Backup(ctx)
@@ -54,30 +53,80 @@ func s3Backup(t *testing.T, srv *server.Server, cfg *db.S3Backup) backup.State {
 	return st
 }
 
-// TestS3Backup checks that snapshots share files, hold what they need, and
-// take unneeded files and old versions with them when they go.
+// eachSecond makes every snapshot a day of its own, to test what is kept.
+func eachSecond(t time.Time) string { return t.Format(time.DateTime) }
+
+// decrypted returns what is stored at key, decrypted with the backup key.
+func decrypted(t *testing.T, s3 *fakeS3, key string, backupKey string) []byte {
+	t.Helper()
+	r, err := gcrypto.NewDecryptReader(bytes.NewReader(s3.get(key)), gcrypto.BackupCipherKey(backupKey))
+	if err != nil {
+		t.Fatalf("%s: %v", key, err)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("%s: %v", key, err)
+	}
+	return b
+}
+
+func newS3Config(s3 *fakeS3) *db.S3Backup {
+	return &db.S3Backup{Enabled: true, Schedule: "daily", Endpoint: s3.URL, Region: "x", Bucket: "bkt", Folder: "srv1",
+		AccessKey: "goodkey", SecretKey: "top-secret", BackupKey: gcrypto.NewBackupKey(), Keep: 2}
+}
+
+// TestS3Backup checks that snapshots share files, hold what they need, are
+// encrypted, and take unneeded files and old versions with them when they go.
 func TestS3Backup(t *testing.T) {
 	srv, hs := newTestServer(t)
+	srv.S3.DayOf = eachSecond
 	s3 := newFakeS3(t)
 	ctx := context.Background()
 	c := login(t, srv, hs, "bob")
 	c.key = gcrypto.NewKey()
 	a := c.upload("a.txt", 0, []byte("first"), 200)
 	c.upload("b.txt", 0, []byte("second"), 200)
-	cfg := &db.S3Backup{Enabled: true, Endpoint: s3.URL, Region: "x", Bucket: "bkt", Folder: "srv1",
-		AccessKey: "goodkey", SecretKey: "top-secret", Keep: 2}
+	cfg := newS3Config(s3)
 
 	// Someone else's data in the bucket must survive, also below the folder.
-	for _, k := range []string{"volumes/1/aa/bb/" + strings.Repeat("a", 32), "srv1/notes.txt", "srv10/volumes/1/aa/bb/" + strings.Repeat("b", 32)} {
-		s3.mu.Lock()
+	// Backups from before encryption go once there is an encrypted one.
+	blobName := "1/aa/bb/" + strings.Repeat("a", 32)
+	s3.mu.Lock()
+	for _, k := range []string{"volumes/" + blobName, "srv1/notes.txt", "srv10/volumes/" + blobName,
+		"srv1/volumes/" + blobName, "srv1/snapshots/20260101-000000/db.sql.gz"} {
 		s3.add(k, fakeVersion{data: []byte("mine")})
-		s3.mu.Unlock()
 	}
+	s3.mu.Unlock()
 
 	st := s3Backup(t, srv, cfg)
-	if n := len(s3.keys("srv1/volumes/")); n != 2 || len(st.Snapshots) != 1 || st.Snapshots[0].Files != 2 {
+	if n := len(s3.keys("srv1/files/")); n != 2 || len(st.Snapshots) != 1 || st.Snapshots[0].Files != 2 {
 		t.Fatalf("after the first backup: %d files, state %+v", n, st)
 	}
+	if got := s3.keys("srv1/volumes/"); len(got) != 0 || len(s3.keys("srv1/snapshots/20260101")) != 0 {
+		t.Errorf("unencrypted backups were kept: %v", s3.keys("srv1/"))
+	}
+	// Everything is encrypted with the backup key.
+	key := blobKeyOf(t, srv, "a.txt", "srv1")
+	on := filepath.Join(volPath(t, srv), strings.TrimPrefix(key, "srv1/files/1/"))
+	stored, _ := os.ReadFile(on)
+	if bytes.Contains(s3.get(key), stored[:40]) || !bytes.Equal(decrypted(t, s3, key, cfg.BackupKey), stored) {
+		t.Error("a file is not encrypted with the backup key")
+	}
+	snap := "srv1/snapshots/" + st.Snapshots[0].Name + "/"
+	if bytes.Contains(s3.get(snap+"database.enc"), []byte("INSERT")) {
+		t.Error("the database is not encrypted")
+	}
+
+	// Another key cannot use the folder.
+	other := *cfg
+	other.BackupKey = gcrypto.NewBackupKey()
+	if err := srv.S3.Backup(ctx, &other, true); !errors.Is(err, backup.ErrOtherKey) {
+		t.Fatalf("with another key: %v", err)
+	}
+	if err := backup.Check(ctx, &other); !errors.Is(err, backup.ErrOtherKey) {
+		t.Fatalf("checking another key: %v", err)
+	}
+	srv.S3.Reset()
 
 	// A new version of a file adds one file; the old one is still needed.
 	puts := len(s3.puts)
@@ -86,7 +135,7 @@ func TestS3Backup(t *testing.T) {
 	if got := s3.puts[puts:]; len(got) != 3 {
 		t.Fatalf("second backup uploaded %v, want one file, the list and the database", got)
 	}
-	if n := len(s3.keys("srv1/volumes/")); n != 3 || len(st.Snapshots) != 2 {
+	if n := len(s3.keys("srv1/files/")); n != 3 || len(st.Snapshots) != 2 {
 		t.Fatalf("after the second backup: %d files, state %+v", n, st)
 	}
 
@@ -96,11 +145,12 @@ func TestS3Backup(t *testing.T) {
 		t.Fatal(err)
 	}
 	s3Backup(t, srv, cfg)
-	if n := len(s3.keys("srv1/volumes/")); n != 3 {
+	if n := len(s3.keys("srv1/files/")); n != 3 {
 		t.Fatalf("a file that a kept snapshot needs was removed: %d files", n)
 	}
+	srv.S3.Reset() // list the bucket again, rather than trusting the last backup
 	st = s3Backup(t, srv, cfg)
-	if n := len(s3.keys("srv1/volumes/")); n != 2 || len(st.Snapshots) != 2 || len(s3.keys("srv1/snapshots/")) != 4 {
+	if n := len(s3.keys("srv1/files/")); n != 2 || len(st.Snapshots) != 2 || len(s3.keys("srv1/snapshots/")) != 4 {
 		t.Fatalf("after expiry: %d files, snapshots %v", n, s3.keys("srv1/snapshots/"))
 	}
 	for k, vs := range s3.objects {
@@ -108,16 +158,23 @@ func TestS3Backup(t *testing.T) {
 			t.Errorf("%s: old versions left behind, which take up space: %d", k, len(vs))
 		}
 	}
-	if n := len(s3.keys("")); n != 2+4+3 {
+	if n := len(s3.keys("")); n != 2+1+4+3 {
 		t.Errorf("other data in the bucket changed: %v", s3.keys(""))
 	}
+
+	// One snapshot is kept per day: today's newest replaces the others.
+	srv.S3.DayOf = nil
+	st = s3Backup(t, srv, cfg)
+	if len(st.Snapshots) != 1 || len(s3.keys("srv1/snapshots/")) != 2 {
+		t.Fatalf("snapshots of one day: %+v", st.Snapshots)
+	}
+	srv.S3.DayOf = eachSecond
 
 	// Damaged and missing files are reported, not backed up. The rest is.
 	c.upload("c.txt", 0, []byte("to be damaged"), 200)
 	c.upload("d.txt", 0, []byte("to be lost"), 200)
-	vols, _ := srv.Store.ListVolumes(ctx)
 	onDisk := func(p string) string {
-		return filepath.Join(vols[0].Path, strings.TrimPrefix(blobKeyOf(t, srv, p), "gocd-test/volumes/1/"))
+		return filepath.Join(volPath(t, srv), strings.TrimPrefix(blobKeyOf(t, srv, p, "srv1"), "srv1/files/1/"))
 	}
 	if err := errors.Join(os.WriteFile(onDisk("c.txt"), []byte("garbage"), 0o600), os.Remove(onDisk("d.txt"))); err != nil {
 		t.Fatal(err)
@@ -129,9 +186,9 @@ func TestS3Backup(t *testing.T) {
 	// A failed backup removes nothing that the kept snapshot needs, and what
 	// it did upload is not sent again.
 	c.upload("e.txt", 0, []byte("new"), 200)
-	s3.fail = func(k string) bool { return strings.HasSuffix(k, "/db.sql.gz") }
+	s3.fail = func(k string) bool { return strings.HasSuffix(k, "/database.enc") }
 	time.Sleep(1100 * time.Millisecond)
-	if err := srv.S3.Backup(ctx, cfg); err == nil || !strings.Contains(err.Error(), "read and write access") {
+	if err := srv.S3.Backup(ctx, cfg, false); err == nil || !strings.Contains(err.Error(), "read and write access") {
 		t.Fatalf("failed backup: %v", err)
 	}
 	s3.fail = nil
@@ -143,72 +200,158 @@ func TestS3Backup(t *testing.T) {
 	// The limit stops a backup before it uploads anything.
 	cfg.LimitGB = 0.000001
 	puts = len(s3.puts)
-	if err := srv.S3.Backup(ctx, cfg); err == nil || !strings.Contains(err.Error(), "limit") || len(s3.puts) != puts {
+	if err := srv.S3.Backup(ctx, cfg, false); err == nil || !strings.Contains(err.Error(), "limit") || len(s3.puts) != puts {
 		t.Fatalf("over the limit: %v", err)
 	}
+	cfg.LimitGB = 0
 
-	// The newest snapshot restores: its database, and every file that
-	// database refers to. The key to the bucket is not in it.
-	snap := "srv1/snapshots/" + st.Snapshots[0].Name + "/"
-	zr, err := gzip.NewReader(bytes.NewReader(s3.get(snap + "db.sql.gz")))
+	// The key to the bucket is not in the database backup.
+	snap = "srv1/snapshots/" + st.Snapshots[0].Name + "/"
+	zr, err := gzip.NewReader(bytes.NewReader(decrypted(t, s3, snap+"database.enc", cfg.BackupKey)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dump, _ := io.ReadAll(zr)
-	if bytes.Contains(dump, []byte(hex.EncodeToString([]byte("top-secret")))) || bytes.Contains(dump, []byte("top-secret")) {
-		t.Error("the secret key is in the database dump")
-	}
-	rdb := restoreDump(t, srv, dump)
-	rows, err := rdb.Query(`SELECT volume_id, id, cipher_sha256 FROM blobs WHERE deleted_at IS NULL`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	ok := 0
-	for rows.Next() {
-		var vol, id, sha string
-		rows.Scan(&vol, &id, &sha)
-		sum := sha256.Sum256(s3.get("srv1/volumes/" + vol + "/" + id[:2] + "/" + id[2:4] + "/" + id))
-		if hex.EncodeToString(sum[:]) == sha {
-			ok++
-		}
-	}
-	if ok != 3 {
-		t.Errorf("%d intact files in the snapshot, want 3", ok)
+	if !bytes.Contains(dump, []byte("INSERT INTO `files`")) || bytes.Contains(dump, []byte(hex.EncodeToString([]byte("top-secret")))) ||
+		bytes.Contains(dump, []byte(hex.EncodeToString([]byte(cfg.BackupKey)))) {
+		t.Error("the database backup is incomplete, or has the keys of the cloud backup")
 	}
 }
 
-// restoreDump loads a database dump into a new database.
-func restoreDump(t *testing.T, srv *server.Server, dump []byte) *sql.DB {
+func volPath(t *testing.T, srv *server.Server) string {
+	vols, err := srv.Store.ListVolumes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vols[0].Path
+}
+
+// download returns the decrypted content of a live file.
+func (c *client) download(p string) []byte {
+	c.t.Helper()
+	e, ok := live(c.changes(0).Entries)[p]
+	if !ok {
+		c.t.Fatalf("%s is not there", p)
+	}
+	resp := c.do("GET", fmt.Sprintf("/spaces/%d/files/%d/content", c.space, e.ID), nil, nil)
+	defer resp.Body.Close()
+	r, err := gcrypto.NewDecryptReader(resp.Body, c.key)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		c.t.Fatalf("%s: %v", p, err)
+	}
+	return b
+}
+
+// waitRestore runs a restore and returns its message.
+func waitRestore(t *testing.T, srv *server.Server, fn func(context.Context) (string, error)) string {
 	t.Helper()
-	cfg, err := config.Load(envFileForTest())
-	if err != nil {
+	if err := srv.S3.Start(fn); err != nil {
 		t.Fatal(err)
 	}
-	var name string
-	srv.Store.DB.QueryRow("SELECT DATABASE()").Scan(&name)
-	name += "_restore"
-	root, err := sql.Open("mysql", cfg.DSN(""))
-	if err != nil {
-		t.Fatal(err)
+	for end := time.Now().Add(30 * time.Second); srv.S3.Status().Job != ""; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the restore did not finish")
+		}
 	}
-	root.Exec("DROP DATABASE IF EXISTS `" + name + "`")
-	if _, err := root.Exec("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"); err != nil {
-		t.Fatal(err)
+	st := srv.S3.Status()
+	if st.RestoreErr {
+		t.Fatal(st.RestoreMsg)
 	}
-	rdb, err := sql.Open("mysql", cfg.DSN(name))
-	if err != nil {
-		t.Fatal(err)
+	return st.RestoreMsg
+}
+
+// TestS3Restore restores files into a folder, files missing from a volume,
+// and a whole server into a new one.
+func TestS3Restore(t *testing.T) {
+	srv, hs := newTestServer(t)
+	s3 := newFakeS3(t)
+	ctx := context.Background()
+	c := login(t, srv, hs, "bob")
+	c.key = gcrypto.NewKey()
+	plain := map[string][]byte{"a.txt": []byte("alpha"), "Docs/b.txt": []byte("beta"), "Docs/Deep/c.txt": bytes.Repeat([]byte("gamma"), 300000)}
+	ents := map[string]proto.FileEntry{}
+	for p, b := range plain {
+		ents[p] = c.upload(p, 0, b, 200)
 	}
-	t.Cleanup(func() {
-		rdb.Close()
-		root.Exec("DROP DATABASE IF EXISTS `" + name + "`")
-		root.Close()
+	cfg := newS3Config(s3)
+	snap := s3Backup(t, srv, cfg).Snapshots[0].Name
+
+	// Changed and deleted after the backup.
+	c.upload("a.txt", ents["a.txt"].Version, []byte("changed"), 200)
+	decode[any](t, c.do("DELETE", fmt.Sprintf("/spaces/%d/files?path=Docs", c.space), nil, nil), 200)
+
+	folder := backup.RestoreFolder(time.Now())
+	msg := waitRestore(t, srv, func(ctx context.Context) (string, error) { return srv.S3.RestoreFiles(ctx, cfg, snap, c.space, "") })
+	if !strings.Contains(msg, "Restored 3 files") {
+		t.Errorf("restore says: %s", msg)
+	}
+	for p, b := range plain {
+		if got := c.download(folder + "/" + p); !bytes.Equal(got, b) {
+			t.Errorf("%s restored as %.20q", p, got)
+		}
+	}
+	if got := c.download("a.txt"); string(got) != "changed" {
+		t.Errorf("a.txt itself changed: %q", got)
+	}
+	// Again, only a folder: a new restore folder.
+	msg = waitRestore(t, srv, func(ctx context.Context) (string, error) {
+		return srv.S3.RestoreFiles(ctx, cfg, snap, c.space, "Docs/Deep")
 	})
-	if _, err := rdb.Exec(string(dump)); err != nil {
-		t.Fatalf("restore: %v", err)
+	if got := c.download(folder + " (2)/Docs/Deep/c.txt"); !strings.Contains(msg, "Restored 1 files") || !bytes.Equal(got, plain["Docs/Deep/c.txt"]) {
+		t.Errorf("restore of a folder: %s", msg)
 	}
-	return rdb
+	// Vaults cannot be restored into a folder.
+	srv.Store.DB.Exec(`UPDATE spaces SET vault=1 WHERE id=?`, c.space)
+	if _, err := srv.S3.RestoreFiles(ctx, cfg, snap, c.space, ""); err == nil || !strings.Contains(err.Error(), "vault") {
+		t.Errorf("restoring a vault into a folder: %v", err)
+	}
+	srv.Store.DB.Exec(`UPDATE spaces SET vault=0 WHERE id=?`, c.space)
+
+	// A lost file on a volume comes back.
+	lost := filepath.Join(volPath(t, srv), strings.TrimPrefix(blobKeyOf(t, srv, "a.txt", "srv1"), "srv1/files/1/"))
+	s3Backup(t, srv, cfg) // the changed a.txt
+	snap2, _ := srv.S3.Snapshots(ctx, cfg)
+	want, _ := os.ReadFile(lost)
+	os.Remove(lost)
+	msg = waitRestore(t, srv, func(ctx context.Context) (string, error) { return srv.S3.RestoreMissing(ctx, cfg, snap2[0].Name) })
+	if got, _ := os.ReadFile(lost); !bytes.Equal(got, want) || !strings.Contains(msg, "Fetched 1 of") {
+		t.Errorf("missing file: %s", msg)
+	}
+
+	// The whole server, into a new one. It does not back up its empty self
+	// over the backups first.
+	srv2, hs2 := newTestServerDB(t, "_srv2")
+	if err := srv2.S3.Backup(ctx, cfg, false); err == nil || !strings.Contains(err.Error(), "restore a snapshot first") {
+		t.Fatalf("an empty server backed up over the backups: %v", err)
+	}
+	if _, err := srv.S3.RestoreServer(ctx, cfg, snap); err == nil {
+		t.Error("a server with files was replaced")
+	}
+	msg = waitRestore(t, srv2, func(ctx context.Context) (string, error) { return srv2.S3.RestoreServer(ctx, cfg, snap2[0].Name) })
+	if !strings.Contains(msg, "The server is restored") {
+		t.Errorf("whole restore: %s", msg)
+	}
+	if got, _ := srv2.Store.GetS3Backup(ctx); got == nil || got.BackupKey != cfg.BackupKey {
+		t.Error("the cloud backup settings are gone after the restore")
+	}
+	c2 := login(t, srv2, hs2, "bob")
+	c2.key = c.key
+	if got := c2.download("a.txt"); string(got) != "changed" {
+		t.Errorf("a.txt on the restored server: %q", got)
+	}
+	if got := c2.download(folder + "/Docs/Deep/c.txt"); !bytes.Equal(got, plain["Docs/Deep/c.txt"]) {
+		t.Error("a restored file differs on the restored server")
+	}
+	if _, err := srv2.Store.CheckPassword(ctx, "admin", "adminpass123"); err != nil {
+		t.Errorf("the administrator of the restored server cannot sign in: %v", err)
+	}
+	if err := srv2.S3.Backup(ctx, cfg, false); err != nil {
+		t.Errorf("the restored server does not go on backing up: %v", err)
+	}
 }
 
 // TestBackupsPage covers the settings form and the scheduler.
@@ -228,7 +371,7 @@ func TestBackupsPage(t *testing.T) {
 	}
 	csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(page)[1]
 	form := url.Values{"csrf": {csrf}, "provider": {"other"}, "endpoint": {s3.URL}, "bucket": {"bkt"}, "folder": {"srv1"},
-		"access_key": {"goodkey"}, "secret_key": {"top-secret"}, "keep": {"3"}, "limit_gb": {"10"}, "enabled": {"on"}}
+		"access_key": {"goodkey"}, "secret_key": {"top-secret"}, "keep": {"3"}, "limit_gb": {"10"}, "schedule": {"daily"}, "daily_at": {"03:15"}}
 	post := func(path string, change ...string) string {
 		t.Helper()
 		f := url.Values{}
@@ -261,6 +404,9 @@ func TestBackupsPage(t *testing.T) {
 		{"invalid endpoint", "endpoint", "https://x.example.com/bucket"},
 		{"invalid storage limit", "limit_gb", "NaN"},
 		{"between 1 and 365", "keep", "0"},
+		{"HH:MM", "daily_at", "25:00"},
+		{"not a backup key", "backup_key", "1234"},
+		{"choose when", "schedule", "hourly"},
 	} {
 		body := post("/admin/backups/s3", bad[1:]...)
 		if !strings.Contains(body, "Not saved: ") || !strings.Contains(body, bad[0]) {
@@ -270,17 +416,29 @@ func TestBackupsPage(t *testing.T) {
 	if got, _ := srv.Store.GetS3Backup(ctx); got != nil {
 		t.Fatalf("refused settings were saved: %+v", got)
 	}
-	if body := post("/admin/backups/s3"); !strings.Contains(body, "the bucket works") {
-		t.Fatalf("not saved: %s", body)
+	// Saving makes a backup key and shows it once.
+	body := post("/admin/backups/s3")
+	got, _ := srv.Store.GetS3Backup(ctx)
+	if got == nil || got.BackupKey == "" || !strings.Contains(body, "Your new backup key") || !strings.Contains(body, got.BackupKey) {
+		t.Fatalf("no new backup key shown: %+v", got)
 	}
-	if ks := s3.keys(""); len(ks) != 0 || len(s3.objects) != 0 {
-		t.Errorf("the connection test left %v", s3.objects)
+	if got.DailyAt != 3*60+15 || got.Schedule != "daily" || !got.Enabled {
+		t.Errorf("schedule not saved: %+v", got)
+	}
+	if page = getBody(t, hc, hs.URL+"/admin/backups"); strings.Contains(page, got.BackupKey) {
+		t.Error("the backup key is shown without asking")
+	}
+	if body = post("/admin/backups/s3/key"); !strings.Contains(body, got.BackupKey) {
+		t.Error("Show backup key does not show it")
+	}
+	if ks := s3.keys(""); len(ks) != 0 {
+		t.Errorf("the connection test left %v", ks)
 	}
 
 	go srv.S3.Run(ctx)
 	post("/admin/backups/s3/run")
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		if st := srv.S3.Status(); !st.Running {
+		if st := srv.S3.Status(); st.Job == "" {
 			if st.Err != "" {
 				t.Fatal(st.Err)
 			}
@@ -290,25 +448,30 @@ func TestBackupsPage(t *testing.T) {
 			t.Fatal("the backup did not finish")
 		}
 	}
-	if page = getBody(t, hc, hs.URL+"/admin/backups"); !strings.Contains(page, "up to date") || !strings.Contains(page, ".sql.gz") && !strings.Contains(page, "Snapshot") {
+	if page = getBody(t, hc, hs.URL+"/admin/backups"); !strings.Contains(page, "up to date") || !strings.Contains(page, "daily at 03:15") {
 		t.Errorf("the page does not show the backup: %s", page)
 	}
+	if page = getBody(t, hc, hs.URL+"/admin/backups/restore"); !strings.Contains(page, "Restore files into a folder") || strings.Contains(page, "Restore the whole server</button>") {
+		t.Errorf("the restore page: %s", page)
+	}
 
-	// Keeping the secret, changing a setting: the last backup still counts.
-	// Another folder starts over.
-	post("/admin/backups/s3", "secret_key", "", "keep", "5")
-	got, _ := srv.Store.GetS3Backup(ctx)
-	if got.SecretKey != "top-secret" || got.Keep != 5 || !got.LastOK.Valid {
-		t.Errorf("after changing a setting: %+v", got)
+	// Keeping the secrets, changing a setting: the last backup still counts.
+	// Another folder or key starts over.
+	post("/admin/backups/s3", "secret_key", "", "keep", "5", "schedule", "continuous")
+	now, _ := srv.Store.GetS3Backup(ctx)
+	if now.SecretKey != "top-secret" || now.BackupKey != got.BackupKey || now.Keep != 5 || now.Schedule != "continuous" || !now.LastOK.Valid {
+		t.Errorf("after changing a setting: %+v", now)
+	}
+	if body = post("/admin/backups/s3", "backup_key", gcrypto.NewBackupKey()); !strings.Contains(body, "different backup key") {
+		t.Error("another key was accepted for the same folder")
 	}
 	post("/admin/backups/s3", "folder", "srv2")
-	if got, _ = srv.Store.GetS3Backup(ctx); got.Folder != "srv2" || got.LastOK.Valid || got.State != "" {
-		t.Errorf("after changing the folder: %+v", got)
+	if now, _ = srv.Store.GetS3Backup(ctx); now.Folder != "srv2" || now.LastOK.Valid || now.State != "" {
+		t.Errorf("after changing the folder: %+v", now)
 	}
 	// Turning it off works even if the storage is unreachable.
 	s3.Close()
-	form.Del("enabled")
-	if body := post("/admin/backups/s3", "folder", "srv2"); !strings.Contains(body, "turned off") {
+	if body := post("/admin/backups/s3", "folder", "srv2", "schedule", "off"); !strings.Contains(body, "turned off") {
 		t.Error("cannot turn the backup off")
 	}
 }
@@ -333,7 +496,8 @@ func TestS3LargeFile(t *testing.T) {
 	if p := strings.Split(u.Host, "."); p[0] == "s3" && len(p) > 3 {
 		region = p[1]
 	}
-	cfg := &db.S3Backup{Enabled: true, Endpoint: v[0], Region: region, Bucket: v[1], Folder: "gocd-test", AccessKey: v[2], SecretKey: v[3], Keep: 1}
+	cfg := &db.S3Backup{Enabled: true, Schedule: "daily", Endpoint: v[0], Region: region, Bucket: v[1], Folder: "gocd-test",
+		AccessKey: v[2], SecretKey: v[3], BackupKey: gcrypto.NewBackupKey(), Keep: 1}
 	mc, err := minio.New(u.Host, &minio.Options{Creds: credentials.NewStaticV4(v[2], v[3], ""), Secure: u.Scheme == "https", Region: region})
 	if err != nil {
 		t.Fatal(err)
@@ -372,34 +536,51 @@ func TestS3LargeFile(t *testing.T) {
 	e := c.upload("big.bin", 0, big, 200)
 	c.upload("empty.txt", 0, nil, 200)
 	s3Backup(t, srv, cfg)
-	o, err := mc.GetObject(ctx, v[1], blobKeyOf(t, srv, "big.bin"), minio.GetObjectOptions{})
+	o, err := mc.GetObject(ctx, v[1], blobKeyOf(t, srv, "big.bin", "gocd-test"), minio.GetObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := gcrypto.NewDecryptReader(o, gcrypto.BackupCipherKey(cfg.BackupKey))
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, o); err != nil {
+	if _, err := io.Copy(h, r); err != nil {
 		t.Fatal(err)
 	}
 	if hex.EncodeToString(h.Sum(nil)) != e.CipherSHA256 {
 		t.Error("the large file differs in the bucket")
 	}
 
-	// With the file deleted for good, its 40 MB must really be gone.
+	// It restores.
+	snaps, err := srv.S3.Snapshots(ctx, cfg)
+	if err != nil || len(snaps) != 1 {
+		t.Fatalf("snapshots: %v %v", snaps, err)
+	}
+	waitRestore(t, srv, func(ctx context.Context) (string, error) {
+		return srv.S3.RestoreFiles(ctx, cfg, snaps[0].Name, c.space, "")
+	})
+	if got := c.download(backup.RestoreFolder(time.Now()) + "/big.bin"); !bytes.Equal(got, big) {
+		t.Error("the large file differs after the restore")
+	}
+
+	// With the files deleted for good, their 80 MB must really be gone.
 	decode[any](t, c.do("DELETE", fmt.Sprintf("/spaces/%d/files?path=big.bin", c.space), nil, nil), 200)
+	decode[any](t, c.do("DELETE", fmt.Sprintf("/spaces/%d/files?path=%s", c.space, url.QueryEscape(backup.RestoreFolder(time.Now()))), nil, nil), 200)
 	if _, err := srv.Store.PurgeVersions(ctx, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	st := s3Backup(t, srv, cfg)
-	if n, size := stored(); n != 3 || size > 1<<20 || st.Stored != size {
+	if n, size := stored(); n != 4 || size > 1<<20 || st.Stored != size {
 		t.Errorf("stored after deleting: %d versions, %d bytes, state %+v", n, size, st)
 	}
 }
 
-func blobKeyOf(t *testing.T, srv *server.Server, path string) string {
+func blobKeyOf(t *testing.T, srv *server.Server, path, folder string) string {
 	t.Helper()
 	var id, vol string
-	if err := srv.Store.DB.QueryRow(`SELECT b.id, b.volume_id FROM files f JOIN blobs b ON b.id=f.blob_id WHERE f.path=?`, path).Scan(&id, &vol); err != nil {
+	if err := srv.Store.DB.QueryRow(`SELECT b.id, b.volume_id FROM files f JOIN blobs b ON b.id=f.blob_id WHERE f.path=? AND f.deleted=0`, path).Scan(&id, &vol); err != nil {
 		t.Fatal(err)
 	}
-	return "gocd-test/volumes/" + vol + "/" + id[:2] + "/" + id[2:4] + "/" + id
+	return folder + "/files/" + vol + "/" + id[:2] + "/" + id[2:4] + "/" + id
 }

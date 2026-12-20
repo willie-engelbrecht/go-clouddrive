@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // TZ works in images without time zone files
 
 	"go-clouddrive/internal/server"
 	"go-clouddrive/internal/server/config"

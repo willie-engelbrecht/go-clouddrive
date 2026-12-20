@@ -124,8 +124,9 @@ podman-compose up -d --build
 
 The **Backups** page of the admin UI has two kinds:
 
-- **Cloud backup**: a daily snapshot of everything, the database and the
-  encrypted file contents, in a storage bucket.
+- **Cloud backup**: encrypted snapshots of everything, the database and the
+  file contents, in a storage bucket, daily or after every change, with
+  restore from the admin UI.
 - **Database backups on this server**: the database only, on the server's own
   disk. A quick way back after a mistake, but no help if the disk is lost.
 
@@ -140,37 +141,59 @@ for free. To use it:
    bucket. The master key does not work with the S3 API.
 3. In the admin UI open **Backups**, enter the endpoint, bucket, key ID and
    application key, and press **Test and save**. The server writes, reads and
-   deletes a small test file, and starts the first backup within a minute.
+   deletes a small test file.
+4. The page then shows the new **backup key**. Save it in your password
+   manager: without it nobody can read the backups, and you need it to
+   restore on a new server. **Show backup key** shows it again while the
+   server runs.
 
 For another provider choose **Other S3-compatible storage**. The key must be
 allowed to list, read, write and delete objects, including old versions.
 
-- A snapshot is made once a day, and whenever you press **Back up now**. A
-  failed one is tried again every hour; the page shows the reason.
-- Each file is uploaded only once, however many snapshots need it. If the
-  first backup is interrupted, the next attempt goes on where it stopped.
-- The newest snapshots are kept (**Snapshots to keep**, 7 to begin with).
-  Older ones are deleted, with the files that no other snapshot needs. The
-  server deletes them for good, including the hidden versions that B2
-  otherwise keeps (and counts). Do not turn on Object Lock for the bucket.
-- With a **Storage limit** (10 GB to begin with) a backup that would exceed it
-  fails instead of costing money. It counts this server's folder only, in
-  units of 10^9 bytes. If your files do not fit, raise the limit or set it to 0.
-- Give every server its own **folder** in the bucket. Two servers with the
-  same folder would delete each other's files.
-- File contents are encrypted by the clients. The database is not: it shows
-  user names, file names (except in vaults), wrapped keys and password hashes.
-  Keep the bucket private.
-- The bucket's settings and secret key are stored in the server's database, but
-  left out of all backups. Keep a copy of them in your password manager.
+**When.** *Daily, at a set time* (server time; set `TZ` in `.env`, for example
+`TZ=Africa/Johannesburg`, for local time), *Continuously* (a minute after the
+last change, and at most 5 minutes after the first, in the background: clients
+never wait for it), or only with **Back up now**. A failed backup is tried
+again after 15 minutes; the page shows the reason.
 
-The folder in the bucket holds:
+**Encryption.** Clients encrypt file contents with the users' keys. The server
+encrypts everything again with the backup key before it leaves, including the
+database (user names, file names, password hashes). The storage provider sees
+only how many files there are and their sizes. The bucket settings and the
+backup key are stored in the server's database, but left out of every backup.
 
-```
-volumes/<volume id>/ab/cd/<id>   file contents, laid out as in the volume's folder
-snapshots/<time, UTC>/db.sql.gz  the database
-snapshots/<time, UTC>/files.gz   the list of files the snapshot needs
-```
+**What is kept.** Each file is uploaded once, however many snapshots need it;
+an interrupted backup goes on where it stopped. The newest snapshot of each of
+the last **Days to keep** days is kept (7 to begin with). Older ones are
+deleted, with the files no other snapshot needs, for good, including the
+hidden versions that B2 otherwise keeps and counts. Do not turn on Object Lock
+for the bucket. With a **Storage limit** (10 GB to begin with) a backup that
+would go over it fails instead of costing money; it counts this server's
+folder only, in units of 10^9 bytes. Give every server its own **folder**: two
+servers with the same folder would delete each other's files. A folder made
+with another backup key is refused.
+
+#### Restore from the cloud
+
+**Backups** → **Restore…** offers three kinds:
+
+- **Restore files into a folder.** Choose a snapshot, a user (or shared
+  folder) and optionally a folder in it. The files as they were then are
+  copied into a new folder `Restore dd-mm-yyyy` in the same place, and the
+  user's devices download them like any new files. Nothing existing changes.
+  The server removes the backup encryption but cannot read the files: they
+  stay encrypted with the users' keys until their devices open them. Vaults
+  cannot be restored this way, because their file names are encrypted.
+- **Fetch missing files.** After a lost disk: fetches every stored file the
+  database knows but the volumes lack.
+- **Restore the whole server.** On a new, empty server (no files yet): enter
+  the bucket settings *and the backup key* on **Backups**, choose
+  **Only when I press Back up now**, and save. Then restore a snapshot here.
+  It replaces the database and fetches all files. Sign in with an
+  administrator account of the restored server, set the schedule again, and
+  sign out and in on every client (local files are kept; the client uploads
+  what changed after the snapshot). An empty server never backs up over
+  backups that have files, unless you press **Back up now**.
 
 #### Database backups on the server
 
@@ -183,27 +206,17 @@ If you use these instead of the cloud backup, also copy them and the volume
 folders to another machine: the database backup first and the volumes after
 it. Files uploaded in between are then extra, not missing.
 
-#### Restore
+#### Restore a database backup from the server's disk
 
 1. Stop the server.
-2. Load the database backup into an empty database. From the cloud, download
-   `snapshots/<time>/db.sql.gz` of the snapshot you want.
-   `gunzip -c db.sql.gz | mysql -h HOST -u USER -p DB_NAME`
-3. If the files were lost too, put them back. From the cloud, with
-   [rclone](https://rclone.org/) (set up the storage with `rclone config`
-   first), for each volume:
-   `rclone copy REMOTE:BUCKET/go-clouddrive/volumes/1 /opt/go-clouddrive/data`
-   Volume 1 is the first one; `SELECT id, path FROM volumes` shows them all.
-   The files must belong to the container's user, as in
-   [the setup](#run-with-podman-compose-any-host).
-4. Start the server.
-5. On every client sign out and in again (local files are kept). The client
-   then compares all files with the server and uploads what was added or
-   changed after the backup. Files deleted after the backup come back.
-6. Once everything is back, enter the cloud backup settings again.
+2. Load it into an empty database:
+   `gunzip -c gocd-db-YYYYMMDD-HHMMSS.sql.gz | mysql -h HOST -u USER -p DB_NAME`
+3. Start the server. If the volumes were lost too, use **Fetch missing files**
+   on the **Restore** page (with a cloud backup), or put back a copy of them.
+4. On every client sign out and in again (local files are kept).
 
 The daily clean-up removes stored files the restored database does not know,
-so do step 5 from the computers that have the newest files.
+so do step 4 from the computers that have the newest files.
 
 ### Run without a container
 

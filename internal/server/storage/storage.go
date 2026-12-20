@@ -177,9 +177,21 @@ func (r *Received) Discard() { os.Remove(r.path) }
 // the SHA-256 of the data is not wantSHA, or the size is not wantSize.
 func (s *Storage) Receive(vol *db.Volume, r io.Reader, wantSize int64, wantSHA string) (*Received, error) {
 	id := newBlobID()
-	tmp, err := os.CreateTemp(filepath.Join(vol.Path, "tmp"), id+"-*.part")
-	if err != nil {
+	if err := WriteBlob(vol.Path, id, r, wantSize, wantSHA); err != nil {
 		return nil, err
+	}
+	return &Received{ID: id, Volume: vol, Size: wantSize, SHA256: wantSHA, path: BlobPath(vol.Path, id)}, nil
+}
+
+// WriteBlob stores the blob id on the volume at volPath, from r, if its
+// size and SHA-256 are as given; else it fails with ErrHashMismatch.
+func WriteBlob(volPath, id string, r io.Reader, wantSize int64, wantSHA string) error {
+	if err := os.MkdirAll(filepath.Join(volPath, "tmp"), 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Join(volPath, "tmp"), id+"-*.part")
+	if err != nil {
+		return err
 	}
 	defer func() {
 		if tmp != nil {
@@ -190,27 +202,27 @@ func (s *Storage) Receive(vol *db.Volume, r io.Reader, wantSize int64, wantSHA s
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(r, wantSize+1))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	if n != wantSize || sum != wantSHA {
-		return nil, fmt.Errorf("%w: got %d bytes sha256 %s", ErrHashMismatch, n, sum)
+		return fmt.Errorf("%w: got %d bytes sha256 %s", ErrHashMismatch, n, sum)
 	}
 	if err := tmp.Sync(); err != nil {
-		return nil, err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return nil, err
+		return err
 	}
-	final := BlobPath(vol.Path, id)
+	final := BlobPath(volPath, id)
 	if err := os.MkdirAll(filepath.Dir(final), 0o750); err != nil {
-		return nil, err
+		return err
 	}
 	if err := os.Rename(tmp.Name(), final); err != nil {
-		return nil, err
+		return err
 	}
 	tmp = nil
-	return &Received{ID: id, Volume: vol, Size: n, SHA256: sum, path: final}, nil
+	return nil
 }
 
 // ---- resumable uploads ----

@@ -36,6 +36,12 @@ import (
 // Set GOCD_TEST_ENV to an env file, or the test reads ../../.env.
 func newTestServer(t *testing.T) (*server.Server, *httptest.Server) {
 	t.Helper()
+	return newTestServerDB(t, "_srv")
+}
+
+// newTestServerDB is newTestServer with a database of its own, named by suffix.
+func newTestServerDB(t *testing.T, suffix string) (*server.Server, *httptest.Server) {
+	t.Helper()
 	envFile := os.Getenv("GOCD_TEST_ENV")
 	if envFile == "" {
 		envFile = "../../.env"
@@ -48,7 +54,7 @@ func newTestServer(t *testing.T) (*server.Server, *httptest.Server) {
 	if testDB == "" {
 		testDB = "gocd_test"
 	}
-	testDB += "_srv" // each test package gets its own database (they run in parallel)
+	testDB += suffix // each test package gets its own database (they run in parallel)
 	if testDB == cfg.DBName {
 		t.Fatal("DB_TEST_NAME must differ from DB_NAME: the test drops it")
 	}

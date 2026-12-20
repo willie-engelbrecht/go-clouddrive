@@ -43,7 +43,10 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 	}
 	m := metrics.New()
 	mux := http.NewServeMux()
-	(&api.API{Store: store, Storage: st, Metrics: m, Hub: api.NewHub(), Limiter: api.NewLimiter(cfg.MaxTransfersPerUser)}).Register(mux)
+	hub := api.NewHub()
+	s3 := &backup.S3{Store: store, Storage: st, Notify: hub.Notify, DefaultVolume: cfg.DefaultVolumePath}
+	hub.OnChange = s3.Changed
+	(&api.API{Store: store, Storage: st, Metrics: m, Hub: hub, Limiter: api.NewLimiter(cfg.MaxTransfersPerUser)}).Register(mux)
 	inst, err := admin.NewInstall(cfg.ClientsDir, cfg.PublicURL, cfg.TLSCert)
 	if err != nil {
 		store.Close()
@@ -59,7 +62,6 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 		bk = &backup.Backups{DB: store.DB, Dir: cfg.BackupDir, Keep: cfg.BackupKeep}
 		adm.Backups = bk
 	}
-	s3 := &backup.S3{Store: store, Storage: st}
 	adm.S3 = s3
 	adm.Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

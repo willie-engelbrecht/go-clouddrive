@@ -10,6 +10,8 @@ import (
 type Hub struct {
 	mu   sync.Mutex
 	subs map[int64]map[chan proto.Event]struct{}
+
+	OnChange func() // called after every change to a space, if set
 }
 
 func NewHub() *Hub { return &Hub{subs: map[int64]map[chan proto.Event]struct{}{}} }
@@ -40,6 +42,9 @@ func (h *Hub) Unsubscribe(ch chan proto.Event) {
 // that have an event pending already will catch up with the next fetch, so
 // events are dropped rather than blocking.
 func (h *Hub) Notify(spaceID, seq int64) {
+	if h.OnChange != nil {
+		h.OnChange()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for ch := range h.subs[spaceID] {
