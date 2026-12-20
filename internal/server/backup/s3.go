@@ -53,8 +53,8 @@ type S3 struct {
 	NotifyUser func(userID int64)
 	// DefaultVolume holds restored files whose volume's folder is not usable.
 	DefaultVolume string
-	// DayOf groups snapshots into days, of which one each is kept. Nil means
-	// the date in the server's time zone.
+	// DayOf groups snapshots into days, of which the newest each is kept.
+	// Nil means the date in the server's time zone.
 	DayOf func(time.Time) string
 
 	run sync.Mutex // one backup or restore at a time
@@ -523,31 +523,28 @@ func (s *S3) dayOf(t time.Time) string {
 	return t.Local().Format("2006-01-02")
 }
 
-// kept returns the snapshots to keep: the newest of each of the newest
-// days days that have one.
-func (s *S3) kept(b *bucket, days int) []string {
+// kept returns the snapshots to keep: the newest keep ones, and the newest
+// of each of the newest keep days that have one.
+func (s *S3) kept(b *bucket, keep int) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, n := range b.snapshots() {
+	for i, n := range b.snapshots() {
 		t, _ := time.Parse(snapFormat, n)
 		d := s.dayOf(t)
-		if seen[d] {
-			continue
-		}
-		if len(seen) == days {
-			break
-		}
+		newest := !seen[d] && len(seen) < keep
 		seen[d] = true
-		out = append(out, n)
+		if i < keep || newest {
+			out = append(out, n)
+		}
 	}
 	return out
 }
 
-// prune keeps the snapshots of the newest days days, what they need and the
-// files in need, and deletes the rest. If a file list cannot be read, it
+// prune keeps the snapshots kept returns, what they need and the files in
+// need, and deletes the rest. If a file list cannot be read, it
 // deletes nothing.
-func (s *S3) prune(ctx context.Context, b *bucket, days int, need map[string]bool) error {
-	snaps := s.kept(b, days)
+func (s *S3) prune(ctx context.Context, b *bucket, keep int, need map[string]bool) error {
+	snaps := s.kept(b, keep)
 	used := map[string]bool{}
 	for _, n := range snaps {
 		l, err := b.files(ctx, n)
@@ -645,7 +642,7 @@ type blob struct {
 	sha       string
 }
 
-// Backup makes one snapshot and removes those beyond cfg.Keep days. Unless
+// Backup makes one snapshot and removes those beyond what cfg.Keep keeps. Unless
 // forced, it refuses to replace backups that have files by those of a
 // server without any: that server probably still needs a restore.
 func (s *S3) Backup(ctx context.Context, cfg *db.S3Backup, force bool) error {

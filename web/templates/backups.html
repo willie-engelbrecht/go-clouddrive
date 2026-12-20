@@ -34,7 +34,7 @@
   </table>
   {{end}}
   {{end}}
-  <p class="muted">The server makes snapshots of the database and all stored files in a storage bucket, encrypted with a backup key. Each file is uploaded only once, however many snapshots need it, and one snapshot is kept per day.</p>
+  <p class="muted">The server makes snapshots of the database and all stored files in a storage bucket, encrypted with a backup key. Each file is uploaded only once, however many snapshots need it.</p>
 </div>
 <div class="card">
   <h2>Cloud backup settings</h2>
@@ -68,8 +68,8 @@
       <option value="off" {{if not $s.Enabled}}selected{{end}}>Only when I press Back up now</option></select></label>
     <label class="for-daily">Time of day<input name="daily_at" type="time" required value="{{.Data.DailyAt}}" style="width:140px">
       <span>Server time ({{.Data.Zone}}). Set <span class="mono">TZ</span> in the server's .env to change the time zone.</span></label>
-    <label>Days to keep<input name="keep" type="number" min="1" max="365" required value="{{$s.Keep}}">
-      <span>The newest snapshot of each day is kept.</span></label>
+    <label>Snapshots to keep<input name="keep" type="number" min="1" max="365" required value="{{$s.Keep}}">
+      <span>The newest ones, and also the newest of each of as many days; for example with 7, the last 7 backups and one a day for a week.</span></label>
     <label>Storage limit (GB, 0 = no limit)<input name="limit_gb" type="number" min="0" step="any" required value="{{$s.LimitGB}}"></label>
     </div>
     </div>

@@ -230,7 +230,7 @@ func s3Form(r *http.Request) (*db.S3Backup, error) {
 	case s.BackupKey != "" && !validKey(&s.BackupKey):
 		return s, errors.New("that is not a backup key: it has 32 letters and digits, in groups of four")
 	case kerr != nil || s.Keep < 1 || s.Keep > 365:
-		return s, errors.New("keep between 1 and 365 days")
+		return s, errors.New("keep between 1 and 365 snapshots")
 	case lerr != nil || s.LimitGB < 0 || math.IsNaN(s.LimitGB) || math.IsInf(s.LimitGB, 0):
 		s.LimitGB = 0
 		return s, errors.New("invalid storage limit")

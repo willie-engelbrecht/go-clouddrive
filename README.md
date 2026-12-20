@@ -163,8 +163,10 @@ only how many files there are and their sizes. The bucket settings and the
 backup key are stored in the server's database, but left out of every backup.
 
 **What is kept.** Each file is uploaded once, however many snapshots need it;
-an interrupted backup goes on where it stopped. The newest snapshot of each of
-the last **Days to keep** days is kept (7 to begin with). Older ones are
+an interrupted backup goes on where it stopped. Every backup makes a snapshot.
+With **Snapshots to keep** at 7 (to begin with), the 7 newest snapshots are
+kept, and also the newest of each of the last 7 days that had a backup, so at
+most 14. Older ones are
 deleted, with the files no other snapshot needs, for good, including the
 hidden versions that B2 otherwise keeps and counts. Do not turn on Object Lock
 for the bucket. With a **Storage limit** (10 GB to begin with) a backup that

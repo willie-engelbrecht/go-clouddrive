@@ -18,7 +18,7 @@ type S3Backup struct {
 	Bucket               string
 	Folder               string
 	AccessKey, SecretKey string
-	Keep                 int          // days with a snapshot to keep
+	Keep                 int          // newest snapshots, and days with one, to keep
 	LimitGB              float64      // 0 = no limit
 	LastOK               sql.NullTime // start of the last backup that succeeded
 	State                string       // JSON written by that backup, "" = none

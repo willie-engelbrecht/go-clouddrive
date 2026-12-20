@@ -163,10 +163,10 @@ func TestS3Backup(t *testing.T) {
 		t.Errorf("other data in the bucket changed: %v", s3.Keys(""))
 	}
 
-	// One snapshot is kept per day: today's newest replaces the others.
+	// All on one day: the newest Keep (2) stay.
 	srv.S3.DayOf = nil
 	st = s3Backup(t, srv, cfg)
-	if len(st.Snapshots) != 1 || len(s3.Keys("srv1/snapshots/")) != 2 {
+	if len(st.Snapshots) != 2 || len(s3.Keys("srv1/snapshots/")) != 4 {
 		t.Fatalf("snapshots of one day: %+v", st.Snapshots)
 	}
 	srv.S3.DayOf = eachSecond
