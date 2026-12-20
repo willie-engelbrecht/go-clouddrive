@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -265,11 +266,14 @@ func s3Form(r *http.Request) (*db.S3Backup, error) {
 type restorePage struct {
 	Snapshots []backup.Snapshot
 	ListErr   string
-	Spaces    []db.SpaceInfo
+	Snapshot  string               // chosen
+	Spaces    []backup.SpaceChoice // of the chosen snapshot
+	SpacesErr string
 	Empty     bool // the server has no files: it can be restored as a whole
 	Status    backup.Status
-	Folder    string // where files of a restore today go
 }
+
+var snapName = regexp.MustCompile(`^\d{8}-\d{6}$`)
 
 func (a *Admin) restorePage(w http.ResponseWriter, r *http.Request) {
 	cfg, err := a.Store.GetS3Backup(r.Context())
@@ -281,15 +285,23 @@ func (a *Admin) restorePage(w http.ResponseWriter, r *http.Request) {
 		back(w, r, "/admin/backups", errors.New("set up the cloud backup first: enter the bucket and the backup key it was made with"), "")
 		return
 	}
-	out := restorePage{Status: a.S3.Status(), Folder: backup.RestoreFolder(time.Now())}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	out := restorePage{Status: a.S3.Status()}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 	if out.Snapshots, err = a.S3.Snapshots(ctx, cfg); err != nil {
 		out.ListErr = err.Error()
 	}
-	if out.Spaces, err = a.Store.ListAllSpaces(r.Context()); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	out.Snapshot = r.URL.Query().Get("snapshot")
+	if !slices.ContainsFunc(out.Snapshots, func(s backup.Snapshot) bool { return s.Name == out.Snapshot }) {
+		out.Snapshot = ""
+		if len(out.Snapshots) > 0 {
+			out.Snapshot = out.Snapshots[0].Name
+		}
+	}
+	if out.Snapshot != "" {
+		if out.Spaces, err = a.S3.SnapshotSpaces(ctx, cfg, out.Snapshot); err != nil {
+			out.SpacesErr = err.Error()
+		}
 	}
 	var n int
 	a.Store.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM files`).Scan(&n)
@@ -304,11 +316,12 @@ func (a *Admin) restore(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("the cloud backup is not set up")
 	}
 	snap := r.FormValue("snapshot")
-	if err == nil && !regexp.MustCompile(`^\d{8}-\d{6}$`).MatchString(snap) {
+	if err == nil && !snapName.MatchString(snap) {
 		err = errors.New("choose a snapshot")
 	}
+	to := "/admin/backups/restore?snapshot=" + url.QueryEscape(snap)
 	if err != nil {
-		back(w, r, "/admin/backups/restore", err, "")
+		back(w, r, to, err, "")
 		return
 	}
 	var fn func(context.Context) (string, error)
@@ -321,14 +334,14 @@ func (a *Admin) restore(w http.ResponseWriter, r *http.Request) {
 		fn = func(ctx context.Context) (string, error) { return a.S3.RestoreMissing(ctx, cfg, snap) }
 	case "server":
 		if r.FormValue("confirm") == "" {
-			back(w, r, "/admin/backups/restore", errors.New("tick the box to confirm that this server's database is to be replaced"), "")
+			back(w, r, to, errors.New("tick the box to confirm that this server's database is to be replaced"), "")
 			return
 		}
 		fn = func(ctx context.Context) (string, error) { return a.S3.RestoreServer(ctx, cfg, snap) }
 	default:
-		back(w, r, "/admin/backups/restore", errors.New("unknown kind of restore"), "")
+		back(w, r, to, errors.New("unknown kind of restore"), "")
 		return
 	}
 	err = a.S3.Start(fn)
-	back(w, r, "/admin/backups/restore", err, "Restore started.")
+	back(w, r, to, err, "Restore started.")
 }

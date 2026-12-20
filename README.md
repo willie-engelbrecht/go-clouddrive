@@ -177,13 +177,21 @@ with another backup key is refused.
 
 **Backups** → **Restore…** offers three kinds:
 
-- **Restore files into a folder.** Choose a snapshot, a user (or shared
+- **Restore files.** Choose a snapshot and press **Show**; the page lists
+  what it holds and where each one would go. Choose a user (or shared
   folder) and optionally a folder in it. The files as they were then are
   copied into a new folder `Restore dd-mm-yyyy` in the same place, and the
   user's devices download them like any new files. Nothing existing changes.
   The server removes the backup encryption but cannot read the files: they
-  stay encrypted with the users' keys until their devices open them. Vaults
-  cannot be restored this way, because their file names are encrypted.
+  stay encrypted with the users' keys until their devices open them.
+  - A **vault** comes back whole as a second vault, `Name (restored
+    dd-mm-yyyy)`, because its file names are encrypted. It opens with the
+    vault's current password and with each member's recovery key. If the
+    vault was deleted, it opens with the password it had then.
+  - A **shared folder** that was deleted also comes back as a new shared
+    folder `Name (restored dd-mm-yyyy)`.
+  - In both cases, members who have since been deleted as users don't get
+    the copy. If the vault still exists, its current members get it.
 - **Fetch missing files.** After a lost disk: fetches every stored file the
   database knows but the volumes lack.
 - **Restore the whole server.** On a new, empty server (no files yet): enter

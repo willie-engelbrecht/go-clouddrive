@@ -104,3 +104,130 @@ func (s *Store) PathLive(ctx context.Context, spaceID int64, p string) (bool, er
 	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM files WHERE space_id=? AND path_hash=? AND deleted=0`, spaceID, pathHash(p)).Scan(&n)
 	return n > 0, err
 }
+
+// SpaceCopy is what makes a shared space or vault: its kind, the keys of its
+// members and their recovery copies.
+type SpaceCopy struct {
+	Name       string
+	Owner      int64
+	Vault      bool
+	KeyVersion int64
+	Members    []CopyMember
+	Keys       []CopyKey
+}
+
+// CopyMember is a member of a SpaceCopy.
+type CopyMember struct {
+	User     int64
+	Role     string
+	Recovery []byte // a vault's key for the member's recovery key
+}
+
+// CopyKey is a member's copy of a space key, as stored: wrapped by their
+// master key, or sealed to them (and for vaults, locked by the password).
+type CopyKey struct {
+	User, Version int64
+	Wrapped       []byte
+	Sealed        bool
+}
+
+// SpaceCopyOf reads what makes a shared space.
+func (s *Store) SpaceCopyOf(ctx context.Context, spaceID int64) (*SpaceCopy, error) {
+	c := &SpaceCopy{}
+	var kind string
+	err := s.DB.QueryRowContext(ctx, `SELECT name, owner_user_id, vault, key_version, kind FROM spaces WHERE id=?`, spaceID).
+		Scan(&c.Name, &c.Owner, &c.Vault, &c.KeyVersion, &kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if kind != "shared" {
+		return nil, ErrBadShare
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT user_id, role, vault_recovery FROM space_members WHERE space_id=?`, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var m CopyMember
+		if err := rows.Scan(&m.User, &m.Role, &m.Recovery); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		c.Members = append(c.Members, m)
+	}
+	rows.Close()
+	rows, err = s.DB.QueryContext(ctx, `SELECT user_id, version, wrapped_key, sealed FROM space_keys WHERE space_id=?`, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k CopyKey
+		if err := rows.Scan(&k.User, &k.Version, &k.Wrapped, &k.Sealed); err != nil {
+			return nil, err
+		}
+		c.Keys = append(c.Keys, k)
+	}
+	return c, rows.Err()
+}
+
+// CreateSpaceCopy makes a new shared space or vault from c, with the members
+// of c that still exist; the owner must. Their keys are copied as they are,
+// so the server never needs to open them. It returns the new space and its
+// members.
+func (s *Store) CreateSpaceCopy(ctx context.Context, c *SpaceCopy) (int64, []int64, error) {
+	var id int64
+	var members []int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		exists := func(uid int64) (bool, error) {
+			var n int
+			err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id=?`, uid).Scan(&n)
+			return n > 0, err
+		}
+		if ok, err := exists(c.Owner); err != nil || !ok {
+			if err == nil {
+				err = errors.New("its owner no longer exists")
+			}
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO spaces(owner_user_id, name, kind, vault, key_version) VALUES (?,?,'shared',?,?)`,
+			c.Owner, c.Name, c.Vault, max(c.KeyVersion, 1))
+		if err != nil {
+			return err
+		}
+		id, _ = res.LastInsertId()
+		have := map[int64]bool{}
+		for _, m := range c.Members {
+			ok, err := exists(m.User)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO space_members(space_id, user_id, role, vault_recovery) VALUES (?,?,?,?)`,
+				id, m.User, m.Role, nilIfEmpty(m.Recovery)); err != nil {
+				return err
+			}
+			have[m.User] = true
+			members = append(members, m.User)
+		}
+		for _, k := range c.Keys {
+			if !have[k.User] {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO space_keys(space_id, user_id, version, wrapped_key, sealed) VALUES (?,?,?,?,?)`,
+				id, k.User, k.Version, k.Wrapped, k.Sealed); err != nil {
+				return err
+			}
+		}
+		if !have[c.Owner] {
+			return errors.New("its owner is not among its members")
+		}
+		return nil
+	})
+	return id, members, err
+}

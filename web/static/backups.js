@@ -23,6 +23,8 @@
   }
   document.querySelectorAll("form").forEach((f) => f.addEventListener("input", () => { edited = true; }));
   if (document.querySelector("[data-running]")) {
-    setTimeout(() => { if (!edited) location.replace(location.pathname); }, 3000);
+    setTimeout(() => {
+      if (!edited) location.replace(location.pathname + location.search.replace(/[?&](ok|err)=[^&]*/g, ""));
+    }, 3000);
   }
 })();

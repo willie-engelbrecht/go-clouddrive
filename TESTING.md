@@ -19,7 +19,8 @@ databases and never touch `DB_NAME`.
 | Passphrase change | `TestChangePassphraseReencrypt` | other devices need the new passphrase; files are re-encrypted |
 | Database backup | `TestBackupRestore` | a dump loads into an empty database with the same rows |
 | Cloud backup | `TestS3Backup`, `TestS3LargeFile`, `TestDue` | everything in the bucket is encrypted with the backup key; another key is refused; snapshots share files; one snapshot per day is kept; what no snapshot needs is deleted, with its hidden versions; unencrypted backups go; damaged files are reported; a failed backup loses nothing; the limit holds; daily and continuous timing |
-| Cloud restore | `TestS3Restore` | files return into `Restore dd-mm-yyyy` and decrypt on the client; a folder only; vaults refused; missing files are fetched; a whole server is restored into an empty one, which never backs up over the backups first |
+| Cloud restore | `TestS3Restore` | files return into `Restore dd-mm-yyyy` and decrypt on the client; a folder only; missing files are fetched; a whole server is restored into an empty one, which never backs up over the backups first |
+| Vault restore | `TestS3RestoreCopy`, `TestVaultRestore` | a vault returns as `Name (restored dd-mm-yyyy)` with its current keys, or with the snapshot's keys once deleted, for members who still exist; never a folder of it; a deleted shared folder returns the same way; on a client the copy unlocks with the current password and with the recovery key, and the old password is refused |
 | Backups page | `TestBackupsPage` | settings are tested before they are saved; a backup key is made and shown once; the secret key is never shown |
 | Resumable uploads | `TestResumableUpload`, `TestResumableUploadClient` | wrong offsets, early commits, conflicts and bad hashes are refused; an upload survives cut connections |
 | Ignore rules | `TestRules`, `TestIgnoreFile` | pattern matching; ignored files stay local until the rule is removed |
@@ -188,6 +189,9 @@ Use a test bucket, or a different **folder** than the real one.
    snapshot from before, the user, and that folder's name → **Restore files**.
    *Expect:* on the client a folder `Restore dd-mm-yyyy` with the folder in
    it, and the files open.
+   Then choose a vault: **Restore files**. *Expect:* every member gets a
+   vault `Name (restored dd-mm-yyyy)` that unlocks with the vault's current
+   password and with the recovery key, holding the files from the snapshot.
 8. On the server, stop the container, move one file out of the data folder
    (any file in `ab/cd/` below it), start it, and press **Fetch missing
    files**. *Expect:* "Fetched 1 of …", and the file is back.

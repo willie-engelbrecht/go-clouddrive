@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,7 +74,7 @@ func (s *S3) Start(fn func(ctx context.Context) (string, error)) error {
 	return nil
 }
 
-// fileRow is a file of a space in a snapshot's database.
+// fileRow is a live file of a space in a snapshot's database.
 type fileRow struct {
 	path                    string
 	size, cipherSize, mtime int64
@@ -85,27 +86,180 @@ type fileRow struct {
 // restore on day t.
 func RestoreFolder(t time.Time) string { return "Restore " + t.Format("02-01-2006") }
 
-// RestoreFiles copies the files that a space had in a snapshot, all or
-// those below folder, into a new folder "Restore dd-mm-yyyy" of the space.
-// The server cannot read them: the members' devices download and decrypt
-// them like any other file.
-func (s *S3) RestoreFiles(ctx context.Context, cfg *db.S3Backup, snap string, spaceID int64, folder string) (string, error) {
-	spaces, err := s.Store.ListAllSpaces(ctx)
-	if err != nil {
-		return "", err
+// snapSpace is a space in a snapshot's database.
+type snapSpace struct {
+	id, owner, keyVersion int64
+	name, kind            string
+	vault                 bool
+}
+
+// snapshotData is what restores need from a snapshot's database.
+type snapshotData struct {
+	id      string // bucket and snapshot
+	spaces  map[int64]*snapSpace
+	users   map[int64]string
+	members map[int64][]db.CopyMember // by space
+	keys    map[int64][]db.CopyKey
+	files   map[int64][]fileRow
+}
+
+// readSnapshot reads the database of a snapshot. The last one read is kept,
+// as the restore page and the restore itself both need it.
+func (s *S3) readSnapshot(ctx context.Context, b *bucket, snap string) (*snapshotData, error) {
+	id := b.id + "\x00" + snap
+	s.mu.Lock()
+	d := s.snap
+	s.mu.Unlock()
+	if d != nil && d.id == id {
+		return d, nil
 	}
-	var sp *db.SpaceInfo
+	rc, err := b.getEnc(ctx, "snapshots/"+snap+"/"+dbFile)
+	if err != nil {
+		return nil, explain(err)
+	}
+	defer rc.Close()
+	zr, err := gzip.NewReader(rc)
+	if err != nil {
+		return nil, fmt.Errorf("the snapshot's database: %w", err)
+	}
+	d = &snapshotData{id: id, spaces: map[int64]*snapSpace{}, users: map[int64]string{}, members: map[int64][]db.CopyMember{},
+		keys: map[int64][]db.CopyKey{}, files: map[int64][]fileRow{}}
+	err = dumpRows(zr, map[string]func(map[string]any){
+		"spaces": func(r map[string]any) {
+			d.spaces[num(r["id"])] = &snapSpace{id: num(r["id"]), owner: num(r["owner_user_id"]), keyVersion: max(num(r["key_version"]), 1),
+				name: str(r["name"]), kind: str(r["kind"]), vault: num(r["vault"]) != 0}
+		},
+		"users": func(r map[string]any) { d.users[num(r["id"])] = str(r["username"]) },
+		"space_members": func(r map[string]any) {
+			rec, _ := r["vault_recovery"].([]byte)
+			d.members[num(r["space_id"])] = append(d.members[num(r["space_id"])], db.CopyMember{User: num(r["user_id"]), Role: str(r["role"]), Recovery: rec})
+		},
+		"space_keys": func(r map[string]any) {
+			w, _ := r["wrapped_key"].([]byte)
+			d.keys[num(r["space_id"])] = append(d.keys[num(r["space_id"])], db.CopyKey{User: num(r["user_id"]), Version: num(r["version"]),
+				Wrapped: w, Sealed: num(r["sealed"]) != 0})
+		},
+		"files": func(r map[string]any) {
+			if num(r["deleted"]) != 0 || num(r["is_dir"]) != 0 {
+				return
+			}
+			sid := num(r["space_id"])
+			d.files[sid] = append(d.files[sid], fileRow{path: str(r["path"]), size: num(r["size"]), cipherSize: num(r["cipher_size"]),
+				mtime: num(r["mtime_ms"]), blobID: str(r["blob_id"]), mac: str(r["content_mac"]), sha: str(r["cipher_sha256"]),
+				keyVersion: max(num(r["key_version"]), 1)})
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the snapshot's database: %w", explain(err))
+	}
+	s.mu.Lock()
+	s.snap = d
+	s.mu.Unlock()
+	return d, nil
+}
+
+// SpaceChoice is a space of a snapshot that the administrator may restore.
+type SpaceChoice struct {
+	ID    int64
+	Label string
+	Files int
+	Vault bool
+	How   string // where the files go
+	OK    bool   // it can be restored
+}
+
+// placement says how the files of a snapshot's space are restored: into a
+// folder of the space as it is now (cur), or as a new copy of the space.
+func placement(ss *snapSpace, spaces []db.SpaceInfo, users map[int64]bool) (cur *db.SpaceInfo, copyIt bool, err error) {
 	for i := range spaces {
-		if spaces[i].ID == spaceID {
-			sp = &spaces[i]
+		if sp := &spaces[i]; sp.ID == ss.id && sp.OwnerID == ss.owner && sp.Kind == ss.kind {
+			cur = sp
 		}
 	}
 	switch {
-	case sp == nil:
-		return "", errors.New("that space no longer exists")
-	case sp.Vault:
-		return "", errors.New("file names in vaults are encrypted, so the server cannot restore a vault into a folder")
+	case cur != nil && !ss.vault:
+		return cur, false, nil
+	case ss.kind == "personal":
+		return nil, false, errors.New("the user no longer exists")
+	case !users[ss.owner]:
+		return nil, false, errors.New("its owner no longer exists")
 	}
+	return cur, true, nil
+}
+
+// copyName is the name of a restored copy of a space.
+func copyName(name string, t time.Time) string {
+	return name + " (restored " + t.Format("02-01-2006") + ")"
+}
+
+// SnapshotSpaces lists the spaces with files in a snapshot, and how each
+// would be restored.
+func (s *S3) SnapshotSpaces(ctx context.Context, cfg *db.S3Backup, snap string) ([]SpaceChoice, error) {
+	b, err := open(cfg)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.readSnapshot(ctx, b, snap)
+	if err != nil {
+		return nil, err
+	}
+	spaces, users, err := s.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []SpaceChoice
+	for _, ss := range d.spaces {
+		if len(d.files[ss.id]) == 0 {
+			continue
+		}
+		c := SpaceChoice{ID: ss.id, Files: len(d.files[ss.id]), Vault: ss.vault}
+		owner := d.users[ss.owner]
+		switch {
+		case ss.kind == "personal":
+			c.Label = owner
+		case ss.vault:
+			c.Label = fmt.Sprintf("Vault “%s” (of %s)", ss.name, owner)
+		default:
+			c.Label = fmt.Sprintf("Shared folder “%s” (of %s)", ss.name, owner)
+		}
+		cur, copyIt, err := placement(ss, spaces, users)
+		switch {
+		case err != nil:
+			c.How = "cannot be restored: " + err.Error()
+		case !copyIt:
+			c.How, c.OK = "into the folder “"+RestoreFolder(time.Now())+"”", true
+		case ss.vault && cur != nil:
+			c.How, c.OK = "as a new vault “"+copyName(ss.name, time.Now())+"”, which opens with the vault's password", true
+		case ss.vault:
+			c.How, c.OK = "deleted since: as a new vault “"+copyName(ss.name, time.Now())+"”, which opens with the password the vault had then", true
+		default:
+			c.How, c.OK = "deleted since: as a new shared folder “"+copyName(ss.name, time.Now())+"”", true
+		}
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(x, y SpaceChoice) int { return strings.Compare(strings.ToLower(x.Label), strings.ToLower(y.Label)) })
+	return out, nil
+}
+
+// current returns the spaces and users that exist now.
+func (s *S3) current(ctx context.Context) ([]db.SpaceInfo, map[int64]bool, error) {
+	spaces, err := s.Store.ListAllSpaces(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	users := map[int64]bool{}
+	err = s.eachInt(ctx, func(id int64) { users[id] = true }, `SELECT id FROM users`)
+	return spaces, users, err
+}
+
+// RestoreFiles restores the files that a space had in a snapshot, all or
+// those below folder. Files of a space that still exists go into a new
+// folder "Restore dd-mm-yyyy" of it. A vault, and a shared folder deleted
+// since, come back as a new vault or shared folder "Name (restored
+// dd-mm-yyyy)" with the same keys, as the server cannot write names into a
+// vault. The server cannot read the files: the members' devices download
+// and decrypt them like any other file.
+func (s *S3) RestoreFiles(ctx context.Context, cfg *db.S3Backup, snap string, spaceID int64, folder string) (string, error) {
 	b, err := open(cfg)
 	if err != nil {
 		return "", err
@@ -113,33 +267,92 @@ func (s *S3) RestoreFiles(ctx context.Context, cfg *db.S3Backup, snap string, sp
 	if err := b.checkKey(ctx); err != nil {
 		return "", explain(err)
 	}
-
-	// The space's files in the snapshot.
-	rc, err := b.getEnc(ctx, "snapshots/"+snap+"/"+dbFile)
+	d, err := s.readSnapshot(ctx, b, snap)
 	if err != nil {
-		return "", explain(err)
+		return "", err
 	}
-	defer rc.Close()
-	zr, err := gzip.NewReader(rc)
-	if err != nil {
-		return "", fmt.Errorf("the snapshot's database: %w", err)
+	ss := d.spaces[spaceID]
+	if ss == nil {
+		return "", errors.New("the snapshot has no such space")
 	}
 	folder = strings.Trim(folder, "/")
+	if folder != "" && ss.vault {
+		return "", errors.New("the server cannot read folder names in a vault, so a vault is always restored whole: leave the folder empty")
+	}
 	var rows []fileRow
-	err = tableRows(zr, "files", func(r map[string]any) error {
-		p := str(r["path"])
-		if num(r["space_id"]) != spaceID || num(r["deleted"]) != 0 || num(r["is_dir"]) != 0 || (folder != "" && p != folder && !proto.IsUnder(p, folder)) {
-			return nil
+	for _, r := range d.files[spaceID] {
+		if folder == "" || r.path == folder || proto.IsUnder(r.path, folder) {
+			rows = append(rows, r)
 		}
-		rows = append(rows, fileRow{path: p, size: num(r["size"]), cipherSize: num(r["cipher_size"]), mtime: num(r["mtime_ms"]),
-			blobID: str(r["blob_id"]), mac: str(r["content_mac"]), sha: str(r["cipher_sha256"]), keyVersion: max(num(r["key_version"]), 1)})
-		return nil
-	})
-	if err != nil {
-		return "", fmt.Errorf("the snapshot's database: %w", err)
 	}
 	if len(rows) == 0 {
 		return "", errors.New("the snapshot has no files there")
+	}
+	spaces, users, err := s.current(ctx)
+	if err != nil {
+		return "", err
+	}
+	cur, copyIt, err := placement(ss, spaces, users)
+	if err != nil {
+		return "", err
+	}
+
+	// Where the files go: target space, owner, folder, key versions.
+	var target, owner int64
+	var dest, where string
+	versions := map[int64]bool{}
+	if !copyIt {
+		target, owner = cur.ID, cur.OwnerID
+		dest = RestoreFolder(time.Now())
+		for i := 2; ; i++ {
+			taken, err := s.Store.PathLive(ctx, target, dest)
+			if err != nil {
+				return "", err
+			}
+			if !taken {
+				break
+			}
+			dest = fmt.Sprintf("%s (%d)", RestoreFolder(time.Now()), i)
+		}
+		err = s.eachInt(ctx, func(v int64) { versions[v] = true }, `SELECT DISTINCT version FROM space_keys WHERE space_id=?`, target)
+		if err != nil {
+			return "", err
+		}
+		where = fmt.Sprintf("into “%s” of %s", dest, spaceLabel(*cur))
+	} else {
+		var c *db.SpaceCopy
+		if cur != nil {
+			// The keys as they are now: the vault opens with its current password.
+			if c, err = s.Store.SpaceCopyOf(ctx, cur.ID); err != nil {
+				return "", err
+			}
+		} else {
+			c = &db.SpaceCopy{Owner: ss.owner, Vault: ss.vault, KeyVersion: ss.keyVersion, Members: d.members[ss.id], Keys: d.keys[ss.id]}
+		}
+		c.Name = copyName(ss.name, time.Now())
+		for i := 2; slices.ContainsFunc(spaces, func(sp db.SpaceInfo) bool { return sp.Name == c.Name }); i++ {
+			c.Name = fmt.Sprintf("%s (%d)", copyName(ss.name, time.Now()), i)
+		}
+		var members []int64
+		if target, members, err = s.Store.CreateSpaceCopy(ctx, c); err != nil {
+			return "", err
+		}
+		owner = c.Owner
+		for _, k := range c.Keys {
+			versions[k.Version] = true
+		}
+		if s.NotifyUser != nil {
+			defer func() {
+				for _, m := range members {
+					s.NotifyUser(m)
+				}
+			}()
+		}
+		kind := "shared folder"
+		if ss.vault {
+			kind = "vault"
+		}
+		where = fmt.Sprintf("into the new %s “%s”", kind, c.Name)
 	}
 	list, err := b.files(ctx, snap)
 	if err != nil {
@@ -148,24 +361,6 @@ func (s *S3) RestoreFiles(ctx context.Context, cfg *db.S3Backup, snap string, sp
 	keyOf := map[string]string{}
 	for _, k := range list {
 		keyOf[path.Base(k)] = k
-	}
-	versions := map[int64]bool{}
-	err = s.eachInt(ctx, func(v int64) { versions[v] = true }, `SELECT DISTINCT version FROM space_keys WHERE space_id=?`, spaceID)
-	if err != nil {
-		return "", err
-	}
-
-	// A folder name that is not taken yet.
-	dest := RestoreFolder(time.Now())
-	for i := 2; ; i++ {
-		taken, err := s.Store.PathLive(ctx, spaceID, dest)
-		if err != nil {
-			return "", err
-		}
-		if !taken {
-			break
-		}
-		dest = fmt.Sprintf("%s (%d)", RestoreFolder(time.Now()), i)
 	}
 
 	var todo []fileRow
@@ -203,7 +398,7 @@ func (s *S3) RestoreFiles(ctx context.Context, cfg *db.S3Backup, snap string, sp
 		rec, err := s.Storage.Receive(vol, rc, r.cipherSize, r.sha)
 		rc.Close()
 		if errors.Is(err, storage.ErrHashMismatch) || errors.Is(err, gcrypto.ErrCorrupt) {
-			slog.Error("restore: damaged in the backup", "path", r.path, "err", err)
+			slog.Error("restore: damaged in the backup", "file", r.blobID, "err", err)
 			mu.Lock()
 			damaged++
 			mu.Unlock()
@@ -212,7 +407,11 @@ func (s *S3) RestoreFiles(ctx context.Context, cfg *db.S3Backup, snap string, sp
 		if err != nil {
 			return err
 		}
-		_, sq, err := s.Store.CommitUpload(ctx, db.Upload{SpaceID: spaceID, UserID: sp.OwnerID, Path: dest + "/" + r.path,
+		p := r.path
+		if dest != "" {
+			p = dest + "/" + p
+		}
+		_, sq, err := s.Store.CommitUpload(ctx, db.Upload{SpaceID: target, UserID: owner, Path: p,
 			Size: r.size, CipherSize: r.cipherSize, MTime: r.mtime, ContentMAC: r.mac, CipherSHA256: r.sha,
 			BlobID: rec.ID, VolumeID: vol.ID, KeyVersion: kv(r.keyVersion)})
 		if err != nil {
@@ -227,12 +426,12 @@ func (s *S3) RestoreFiles(ctx context.Context, cfg *db.S3Backup, snap string, sp
 		return nil
 	})
 	if seq > 0 && s.Notify != nil {
-		s.Notify(spaceID, seq)
+		s.Notify(target, seq)
 	}
 	if err != nil {
 		return "", fmt.Errorf("after %d files: %w", restored, err)
 	}
-	msg := fmt.Sprintf("Restored %d files into “%s” of %s.", restored, dest, spaceLabel(*sp))
+	msg := fmt.Sprintf("Restored %d files %s.", restored, where)
 	if n := missing + damaged; n > 0 {
 		msg += fmt.Sprintf(" %d files were not in the backup or are damaged there.", n)
 	}
@@ -310,7 +509,10 @@ func (s *S3) RestoreMissing(ctx context.Context, cfg *db.S3Backup, snap string) 
 	if err != nil {
 		return "", err
 	}
-	msg := fmt.Sprintf("Fetched %d of %d stored files; the others were there already.", len(todo)-damaged, all)
+	msg := fmt.Sprintf("Fetched %d of %d stored files.", len(todo)-damaged, all)
+	if n := all - len(todo) - notInBackup; n > 0 {
+		msg += fmt.Sprintf(" %d were there already.", n)
+	}
 	if n := notInBackup + damaged; n > 0 {
 		msg += fmt.Sprintf(" %d files were not in the backup or are damaged there.", n)
 	}
@@ -475,16 +677,21 @@ func statements(r io.Reader, fn func(string) error) error {
 	}
 }
 
-// tableRows calls fn with each row of table in a dump written by Dump, by
-// column name. Values are nil (NULL), []byte (text and binary values) or
-// string (numbers and times).
-func tableRows(r io.Reader, table string, fn func(map[string]any) error) error {
-	head := "INSERT INTO `" + table + "` ("
+// dumpRows calls the function of each table in fns with each of its rows
+// in a dump written by Dump, by column name. Values are nil (NULL), []byte
+// (text and binary values) or string (numbers and times).
+func dumpRows(r io.Reader, fns map[string]func(map[string]any)) error {
 	return statements(r, func(stmt string) error {
-		if !strings.HasPrefix(stmt, head) {
+		rest, ok := strings.CutPrefix(stmt, "INSERT INTO `")
+		if !ok {
 			return nil
 		}
-		cl, values, ok := strings.Cut(stmt[len(head):], ") VALUES\n")
+		table, rest, _ := strings.Cut(rest, "` (")
+		fn := fns[table]
+		if fn == nil {
+			return nil
+		}
+		cl, values, ok := strings.Cut(rest, ") VALUES\n")
 		if !ok {
 			return errors.New("unexpected INSERT statement")
 		}
@@ -499,9 +706,7 @@ func tableRows(r io.Reader, table string, fn func(map[string]any) error) error {
 			for i, c := range cols {
 				m[c] = row[i]
 			}
-			if err := fn(m); err != nil {
-				return err
-			}
+			fn(m)
 			p.skip(",\n")
 			if p.peek() != '(' {
 				return nil

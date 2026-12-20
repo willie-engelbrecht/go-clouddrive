@@ -47,8 +47,10 @@ import (
 type S3 struct {
 	Store   *db.Store
 	Storage *storage.Storage
-	// Notify tells clients that restored files arrived in a space.
-	Notify func(spaceID, seq int64)
+	// Notify tells clients that restored files arrived in a space, and
+	// NotifyUser that a user has a new (restored) space.
+	Notify     func(spaceID, seq int64)
+	NotifyUser func(userID int64)
 	// DefaultVolume holds restored files whose volume's folder is not usable.
 	DefaultVolume string
 	// DayOf groups snapshots into days, of which one each is kept. Nil means
@@ -67,7 +69,8 @@ type S3 struct {
 	dirtySince time.Time // first change since a backup started
 	restoreMsg string
 	restoreErr bool
-	cache      *bucket // the bucket as the last backup left it
+	cache      *bucket       // the bucket as the last backup left it
+	snap       *snapshotData // the database of the last snapshot read for a restore
 	cacheTime  time.Time
 
 	done, total atomic.Int64 // bytes of the running job
@@ -348,6 +351,8 @@ func explain(err error) error {
 		return fmt.Errorf("there is no such bucket at this endpoint: %w", err)
 	case "AccessDenied":
 		return fmt.Errorf("the key may not do this; it needs read and write access to the bucket: %w", err)
+	case "NoSuchKey":
+		return fmt.Errorf("it is no longer in the bucket; a newer backup of the same day may have replaced the snapshot, so reload the page and choose again: %w", err)
 	}
 	return err
 }
@@ -388,6 +393,12 @@ func (b *bucket) putEnc(ctx context.Context, key string, r io.Reader, size int64
 func (b *bucket) getEnc(ctx context.Context, key string) (io.ReadCloser, error) {
 	o, err := b.c.GetObject(ctx, b.name, b.folder+key, minio.GetObjectOptions{})
 	if err != nil {
+		return nil, err
+	}
+	// GetObject asks nothing yet; without this a missing object would look
+	// like corrupt data to the decrypter.
+	if _, err := o.Stat(); err != nil {
+		o.Close()
 		return nil, err
 	}
 	r, err := gcrypto.NewDecryptReader(bufio.NewReaderSize(o, 1<<20), b.key)

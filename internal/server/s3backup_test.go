@@ -25,6 +25,7 @@ import (
 
 	"go-clouddrive/internal/server"
 	"go-clouddrive/internal/server/backup"
+	"go-clouddrive/internal/server/backup/s3test"
 	"go-clouddrive/internal/server/db"
 	"go-clouddrive/internal/shared/gcrypto"
 	"go-clouddrive/internal/shared/proto"
@@ -57,9 +58,9 @@ func s3Backup(t *testing.T, srv *server.Server, cfg *db.S3Backup) backup.State {
 func eachSecond(t time.Time) string { return t.Format(time.DateTime) }
 
 // decrypted returns what is stored at key, decrypted with the backup key.
-func decrypted(t *testing.T, s3 *fakeS3, key string, backupKey string) []byte {
+func decrypted(t *testing.T, s3 *s3test.Fake, key string, backupKey string) []byte {
 	t.Helper()
-	r, err := gcrypto.NewDecryptReader(bytes.NewReader(s3.get(key)), gcrypto.BackupCipherKey(backupKey))
+	r, err := gcrypto.NewDecryptReader(bytes.NewReader(s3.Get(key)), gcrypto.BackupCipherKey(backupKey))
 	if err != nil {
 		t.Fatalf("%s: %v", key, err)
 	}
@@ -70,7 +71,7 @@ func decrypted(t *testing.T, s3 *fakeS3, key string, backupKey string) []byte {
 	return b
 }
 
-func newS3Config(s3 *fakeS3) *db.S3Backup {
+func newS3Config(s3 *s3test.Fake) *db.S3Backup {
 	return &db.S3Backup{Enabled: true, Schedule: "daily", Endpoint: s3.URL, Region: "x", Bucket: "bkt", Folder: "srv1",
 		AccessKey: "goodkey", SecretKey: "top-secret", BackupKey: gcrypto.NewBackupKey(), Keep: 2}
 }
@@ -80,7 +81,7 @@ func newS3Config(s3 *fakeS3) *db.S3Backup {
 func TestS3Backup(t *testing.T) {
 	srv, hs := newTestServer(t)
 	srv.S3.DayOf = eachSecond
-	s3 := newFakeS3(t)
+	s3 := s3test.New(t)
 	ctx := context.Background()
 	c := login(t, srv, hs, "bob")
 	c.key = gcrypto.NewKey()
@@ -91,29 +92,29 @@ func TestS3Backup(t *testing.T) {
 	// Someone else's data in the bucket must survive, also below the folder.
 	// Backups from before encryption go once there is an encrypted one.
 	blobName := "1/aa/bb/" + strings.Repeat("a", 32)
-	s3.mu.Lock()
+	s3.Mu.Lock()
 	for _, k := range []string{"volumes/" + blobName, "srv1/notes.txt", "srv10/volumes/" + blobName,
 		"srv1/volumes/" + blobName, "srv1/snapshots/20260101-000000/db.sql.gz"} {
-		s3.add(k, fakeVersion{data: []byte("mine")})
+		s3.Add(k, s3test.Version{Data: []byte("mine")})
 	}
-	s3.mu.Unlock()
+	s3.Mu.Unlock()
 
 	st := s3Backup(t, srv, cfg)
-	if n := len(s3.keys("srv1/files/")); n != 2 || len(st.Snapshots) != 1 || st.Snapshots[0].Files != 2 {
+	if n := len(s3.Keys("srv1/files/")); n != 2 || len(st.Snapshots) != 1 || st.Snapshots[0].Files != 2 {
 		t.Fatalf("after the first backup: %d files, state %+v", n, st)
 	}
-	if got := s3.keys("srv1/volumes/"); len(got) != 0 || len(s3.keys("srv1/snapshots/20260101")) != 0 {
-		t.Errorf("unencrypted backups were kept: %v", s3.keys("srv1/"))
+	if got := s3.Keys("srv1/volumes/"); len(got) != 0 || len(s3.Keys("srv1/snapshots/20260101")) != 0 {
+		t.Errorf("unencrypted backups were kept: %v", s3.Keys("srv1/"))
 	}
 	// Everything is encrypted with the backup key.
 	key := blobKeyOf(t, srv, "a.txt", "srv1")
 	on := filepath.Join(volPath(t, srv), strings.TrimPrefix(key, "srv1/files/1/"))
 	stored, _ := os.ReadFile(on)
-	if bytes.Contains(s3.get(key), stored[:40]) || !bytes.Equal(decrypted(t, s3, key, cfg.BackupKey), stored) {
+	if bytes.Contains(s3.Get(key), stored[:40]) || !bytes.Equal(decrypted(t, s3, key, cfg.BackupKey), stored) {
 		t.Error("a file is not encrypted with the backup key")
 	}
 	snap := "srv1/snapshots/" + st.Snapshots[0].Name + "/"
-	if bytes.Contains(s3.get(snap+"database.enc"), []byte("INSERT")) {
+	if bytes.Contains(s3.Get(snap+"database.enc"), []byte("INSERT")) {
 		t.Error("the database is not encrypted")
 	}
 
@@ -129,13 +130,13 @@ func TestS3Backup(t *testing.T) {
 	srv.S3.Reset()
 
 	// A new version of a file adds one file; the old one is still needed.
-	puts := len(s3.puts)
+	puts := len(s3.Puts)
 	c.upload("a.txt", a.Version, []byte("first, changed"), 200)
 	st = s3Backup(t, srv, cfg)
-	if got := s3.puts[puts:]; len(got) != 3 {
+	if got := s3.Puts[puts:]; len(got) != 3 {
 		t.Fatalf("second backup uploaded %v, want one file, the list and the database", got)
 	}
-	if n := len(s3.keys("srv1/files/")); n != 3 || len(st.Snapshots) != 2 {
+	if n := len(s3.Keys("srv1/files/")); n != 3 || len(st.Snapshots) != 2 {
 		t.Fatalf("after the second backup: %d files, state %+v", n, st)
 	}
 
@@ -145,27 +146,27 @@ func TestS3Backup(t *testing.T) {
 		t.Fatal(err)
 	}
 	s3Backup(t, srv, cfg)
-	if n := len(s3.keys("srv1/files/")); n != 3 {
+	if n := len(s3.Keys("srv1/files/")); n != 3 {
 		t.Fatalf("a file that a kept snapshot needs was removed: %d files", n)
 	}
 	srv.S3.Reset() // list the bucket again, rather than trusting the last backup
 	st = s3Backup(t, srv, cfg)
-	if n := len(s3.keys("srv1/files/")); n != 2 || len(st.Snapshots) != 2 || len(s3.keys("srv1/snapshots/")) != 4 {
-		t.Fatalf("after expiry: %d files, snapshots %v", n, s3.keys("srv1/snapshots/"))
+	if n := len(s3.Keys("srv1/files/")); n != 2 || len(st.Snapshots) != 2 || len(s3.Keys("srv1/snapshots/")) != 4 {
+		t.Fatalf("after expiry: %d files, snapshots %v", n, s3.Keys("srv1/snapshots/"))
 	}
-	for k, vs := range s3.objects {
-		if len(vs) != 1 || vs[0].hidden {
+	for k, vs := range s3.Objects {
+		if len(vs) != 1 || vs[0].Hidden {
 			t.Errorf("%s: old versions left behind, which take up space: %d", k, len(vs))
 		}
 	}
-	if n := len(s3.keys("")); n != 2+1+4+3 {
-		t.Errorf("other data in the bucket changed: %v", s3.keys(""))
+	if n := len(s3.Keys("")); n != 2+1+4+3 {
+		t.Errorf("other data in the bucket changed: %v", s3.Keys(""))
 	}
 
 	// One snapshot is kept per day: today's newest replaces the others.
 	srv.S3.DayOf = nil
 	st = s3Backup(t, srv, cfg)
-	if len(st.Snapshots) != 1 || len(s3.keys("srv1/snapshots/")) != 2 {
+	if len(st.Snapshots) != 1 || len(s3.Keys("srv1/snapshots/")) != 2 {
 		t.Fatalf("snapshots of one day: %+v", st.Snapshots)
 	}
 	srv.S3.DayOf = eachSecond
@@ -186,21 +187,21 @@ func TestS3Backup(t *testing.T) {
 	// A failed backup removes nothing that the kept snapshot needs, and what
 	// it did upload is not sent again.
 	c.upload("e.txt", 0, []byte("new"), 200)
-	s3.fail = func(k string) bool { return strings.HasSuffix(k, "/database.enc") }
+	s3.Fail = func(k string) bool { return strings.HasSuffix(k, "/database.enc") }
 	time.Sleep(1100 * time.Millisecond)
 	if err := srv.S3.Backup(ctx, cfg, false); err == nil || !strings.Contains(err.Error(), "read and write access") {
 		t.Fatalf("failed backup: %v", err)
 	}
-	s3.fail = nil
-	puts = len(s3.puts)
-	if st = s3Backup(t, srv, cfg); len(s3.puts)-puts != 2 || st.Snapshots[0].Files != 3 {
-		t.Fatalf("after a failed backup uploaded %v, state %+v", s3.puts[puts:], st)
+	s3.Fail = nil
+	puts = len(s3.Puts)
+	if st = s3Backup(t, srv, cfg); len(s3.Puts)-puts != 2 || st.Snapshots[0].Files != 3 {
+		t.Fatalf("after a failed backup uploaded %v, state %+v", s3.Puts[puts:], st)
 	}
 
 	// The limit stops a backup before it uploads anything.
 	cfg.LimitGB = 0.000001
-	puts = len(s3.puts)
-	if err := srv.S3.Backup(ctx, cfg, false); err == nil || !strings.Contains(err.Error(), "limit") || len(s3.puts) != puts {
+	puts = len(s3.Puts)
+	if err := srv.S3.Backup(ctx, cfg, false); err == nil || !strings.Contains(err.Error(), "limit") || len(s3.Puts) != puts {
 		t.Fatalf("over the limit: %v", err)
 	}
 	cfg.LimitGB = 0
@@ -268,7 +269,7 @@ func waitRestore(t *testing.T, srv *server.Server, fn func(context.Context) (str
 // and a whole server into a new one.
 func TestS3Restore(t *testing.T) {
 	srv, hs := newTestServer(t)
-	s3 := newFakeS3(t)
+	s3 := s3test.New(t)
 	ctx := context.Background()
 	c := login(t, srv, hs, "bob")
 	c.key = gcrypto.NewKey()
@@ -297,6 +298,10 @@ func TestS3Restore(t *testing.T) {
 	if got := c.download("a.txt"); string(got) != "changed" {
 		t.Errorf("a.txt itself changed: %q", got)
 	}
+	// A snapshot that is gone says so.
+	if _, err := srv.S3.RestoreFiles(ctx, cfg, "20000101-000000", c.space, ""); err == nil || !strings.Contains(err.Error(), "no longer in the bucket") {
+		t.Errorf("a missing snapshot: %v", err)
+	}
 	// Again, only a folder: a new restore folder.
 	msg = waitRestore(t, srv, func(ctx context.Context) (string, error) {
 		return srv.S3.RestoreFiles(ctx, cfg, snap, c.space, "Docs/Deep")
@@ -304,12 +309,6 @@ func TestS3Restore(t *testing.T) {
 	if got := c.download(folder + " (2)/Docs/Deep/c.txt"); !strings.Contains(msg, "Restored 1 files") || !bytes.Equal(got, plain["Docs/Deep/c.txt"]) {
 		t.Errorf("restore of a folder: %s", msg)
 	}
-	// Vaults cannot be restored into a folder.
-	srv.Store.DB.Exec(`UPDATE spaces SET vault=1 WHERE id=?`, c.space)
-	if _, err := srv.S3.RestoreFiles(ctx, cfg, snap, c.space, ""); err == nil || !strings.Contains(err.Error(), "vault") {
-		t.Errorf("restoring a vault into a folder: %v", err)
-	}
-	srv.Store.DB.Exec(`UPDATE spaces SET vault=0 WHERE id=?`, c.space)
 
 	// A lost file on a volume comes back.
 	lost := filepath.Join(volPath(t, srv), strings.TrimPrefix(blobKeyOf(t, srv, "a.txt", "srv1"), "srv1/files/1/"))
@@ -354,10 +353,132 @@ func TestS3Restore(t *testing.T) {
 	}
 }
 
+// TestS3RestoreCopy restores a vault as a new one, while it exists and after
+// it is deleted, and a deleted shared folder as a new one. The server copies their keys as they
+// are: a vault opens with the password it has now, or had when it was deleted.
+func TestS3RestoreCopy(t *testing.T) {
+	srv, hs := newTestServer(t)
+	s3 := s3test.New(t)
+	ctx := context.Background()
+	bob := login(t, srv, hs, "bob")
+	carol := login(t, srv, hs, "carol")
+	dave := login(t, srv, hs, "dave")
+	bob.key = gcrypto.NewKey()
+	uid := func(c *client) int64 {
+		var id int64
+		srv.Store.DB.QueryRow(`SELECT user_id FROM space_members WHERE space_id=?`, c.space).Scan(&id)
+		return id
+	}
+	share := func(name string, vault bool) int64 {
+		sp, err := srv.Store.CreateShare(ctx, uid(bob), proto.CreateShareRequest{Name: name, Vault: vault, WrappedKey: []byte(name + "-key-1"), Recovery: []byte(name + "-recovery")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []*client{carol, dave} {
+			srv.Store.DB.Exec(`INSERT INTO space_members(space_id, user_id, role) VALUES (?,?,'editor')`, sp.ID, uid(c))
+			srv.Store.DB.Exec(`INSERT INTO space_keys(space_id, user_id, version, wrapped_key, sealed) VALUES (?,?,1,?,1)`, sp.ID, uid(c), name+"-for-member")
+		}
+		return sp.ID
+	}
+	vault, team := share("Secret", true), share("Team", false)
+	plain := map[string][]byte{"ZW5jcnlwdGVk/bmFtZQ": []byte("vault file"), "x/y": bytes.Repeat([]byte("v"), 200000)}
+	for _, sp := range []int64{vault, team} {
+		bob.space = sp
+		for p, b := range plain {
+			bob.upload(p, 0, b, 200)
+		}
+	}
+	cfg := newS3Config(s3)
+	snap := s3Backup(t, srv, cfg).Snapshots[0].Name
+
+	// The vault gets a new password, dave leaves, erin joins.
+	srv.Store.DB.Exec(`UPDATE space_keys SET wrapped_key='Secret-key-2' WHERE space_id=? AND user_id=?`, vault, uid(bob))
+	srv.Store.DB.Exec(`DELETE FROM space_members WHERE space_id=? AND user_id=?`, vault, uid(dave))
+	srv.Store.DB.Exec(`DELETE FROM space_keys WHERE space_id=? AND user_id=?`, vault, uid(dave))
+	erin := login(t, srv, hs, "erin")
+	srv.Store.DB.Exec(`INSERT INTO space_members(space_id, user_id, role) VALUES (?,?,'viewer')`, vault, uid(erin))
+	srv.Store.DB.Exec(`INSERT INTO space_keys(space_id, user_id, version, wrapped_key, sealed) VALUES (?,?,1,'Secret-for-erin',1)`, vault, uid(erin))
+
+	choices, err := srv.S3.SnapshotSpaces(ctx, cfg, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range choices {
+		if ch.ID == vault && (!ch.Vault || !ch.OK || !strings.Contains(ch.How, "restored")) {
+			t.Errorf("the vault is offered as %+v", ch)
+		}
+	}
+	if _, err := srv.S3.RestoreFiles(ctx, cfg, snap, vault, "x"); err == nil || !strings.Contains(err.Error(), "vault") {
+		t.Errorf("a folder of a vault was restored: %v", err)
+	}
+
+	// keysOf returns who can open a space, and with what.
+	keysOf := func(sp int64) map[string]string {
+		out := map[string]string{}
+		rows, _ := srv.Store.DB.Query(`SELECT u.username, k.wrapped_key, k.version, k.sealed, COALESCE(m.vault_recovery,'') FROM space_keys k
+			JOIN users u ON u.id=k.user_id JOIN space_members m ON m.space_id=k.space_id AND m.user_id=k.user_id WHERE k.space_id=?`, sp)
+		defer rows.Close()
+		for rows.Next() {
+			var name, key, rec string
+			var v, sealed int
+			rows.Scan(&name, &key, &v, &sealed, &rec)
+			out[name] = fmt.Sprintf("%s v%d sealed=%d %s", key, v, sealed, rec)
+		}
+		return out
+	}
+	// restored restores sp, checks the new space and its files, and returns its keys.
+	day := time.Now().Format("02-01-2006")
+	restored := func(sp int64, name string, vault bool) map[string]string {
+		t.Helper()
+		msg := waitRestore(t, srv, func(ctx context.Context) (string, error) { return srv.S3.RestoreFiles(ctx, cfg, snap, sp, "") })
+		var id int64
+		var isVault bool
+		want := name + " (restored " + day + ")"
+		if err := srv.Store.DB.QueryRow(`SELECT id, vault FROM spaces WHERE name=? AND kind='shared'`, want).Scan(&id, &isVault); err != nil || isVault != vault {
+			t.Fatalf("no space %q (vault %v): %v; restore says %s", want, vault, err, msg)
+		}
+		if !strings.Contains(msg, "Restored 2 files") {
+			t.Errorf("restore says: %s", msg)
+		}
+		bob.space = id
+		for p, b := range plain {
+			if got := bob.download(p); !bytes.Equal(got, b) {
+				t.Errorf("%s/%s restored as %.20q", want, p, got)
+			}
+		}
+		keys := keysOf(id)
+		srv.Store.DB.Exec(`DELETE FROM spaces WHERE id=?`, id) // for the next round
+		return keys
+	}
+
+	// While they exist: the keys as they are now.
+	keys := keysOf(vault)
+	if got := restored(vault, "Secret", true); fmt.Sprint(got) != fmt.Sprint(keys) || !strings.Contains(got["bob"], "Secret-key-2 v1 sealed=1 Secret-recovery") || got["dave"] != "" {
+		t.Errorf("the restored vault's keys: %v, want %v", got, keys)
+	}
+	// A shared folder that exists gets its files in a folder.
+	msg := waitRestore(t, srv, func(ctx context.Context) (string, error) { return srv.S3.RestoreFiles(ctx, cfg, snap, team, "") })
+	bob.space = team
+	if got := bob.download(backup.RestoreFolder(time.Now()) + "/x/y"); !strings.Contains(msg, "Restored 2 files") || !bytes.Equal(got, plain["x/y"]) {
+		t.Errorf("restore of the shared folder: %s", msg)
+	}
+
+	// Deleted: the keys as they were in the snapshot, for members who are still users.
+	srv.Store.DB.Exec(`DELETE FROM spaces WHERE id IN (?,?)`, vault, team)
+	srv.Store.DB.Exec(`DELETE FROM users WHERE username='dave'`)
+	got := restored(vault, "Secret", true)
+	if len(got) != 2 || !strings.Contains(got["bob"], "Secret-key-1 v1 sealed=1 Secret-recovery") || got["carol"] == "" {
+		t.Errorf("the deleted vault's keys: %v", got)
+	}
+	if got := restored(team, "Team", false); len(got) != 2 || !strings.Contains(got["bob"], "Team-key-1") {
+		t.Errorf("the deleted shared folder's keys: %v", got)
+	}
+}
+
 // TestBackupsPage covers the settings form and the scheduler.
 func TestBackupsPage(t *testing.T) {
 	srv, hs := newTestServer(t)
-	s3 := newFakeS3(t)
+	s3 := s3test.New(t)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	c := login(t, srv, hs, "bob")
@@ -431,7 +552,7 @@ func TestBackupsPage(t *testing.T) {
 	if body = post("/admin/backups/s3/key"); !strings.Contains(body, got.BackupKey) {
 		t.Error("Show backup key does not show it")
 	}
-	if ks := s3.keys(""); len(ks) != 0 {
+	if ks := s3.Keys(""); len(ks) != 0 {
 		t.Errorf("the connection test left %v", ks)
 	}
 
@@ -451,7 +572,7 @@ func TestBackupsPage(t *testing.T) {
 	if page = getBody(t, hc, hs.URL+"/admin/backups"); !strings.Contains(page, "up to date") || !strings.Contains(page, "daily at 03:15") {
 		t.Errorf("the page does not show the backup: %s", page)
 	}
-	if page = getBody(t, hc, hs.URL+"/admin/backups/restore"); !strings.Contains(page, "Restore files into a folder") || strings.Contains(page, "Restore the whole server</button>") {
+	if page = getBody(t, hc, hs.URL+"/admin/backups/restore"); !strings.Contains(page, "Restore files</button>") || strings.Contains(page, "Restore the whole server</button>") {
 		t.Errorf("the restore page: %s", page)
 	}
 
@@ -484,7 +605,7 @@ func TestS3LargeFile(t *testing.T) {
 	v := strings.Fields(os.Getenv("GOCD_TEST_S3"))
 	real := len(v) == 4
 	if !real {
-		v = []string{newFakeS3(t).URL, "bkt", "goodkey", "secret"}
+		v = []string{s3test.New(t).URL, "bkt", "goodkey", "secret"}
 	}
 	srv, hs := newTestServer(t)
 	ctx := context.Background()

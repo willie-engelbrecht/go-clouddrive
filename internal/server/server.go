@@ -44,7 +44,7 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 	m := metrics.New()
 	mux := http.NewServeMux()
 	hub := api.NewHub()
-	s3 := &backup.S3{Store: store, Storage: st, Notify: hub.Notify, DefaultVolume: cfg.DefaultVolumePath}
+	s3 := &backup.S3{Store: store, Storage: st, Notify: hub.Notify, NotifyUser: hub.NotifyUser, DefaultVolume: cfg.DefaultVolumePath}
 	hub.OnChange = s3.Changed
 	(&api.API{Store: store, Storage: st, Metrics: m, Hub: hub, Limiter: api.NewLimiter(cfg.MaxTransfersPerUser)}).Register(mux)
 	inst, err := admin.NewInstall(cfg.ClientsDir, cfg.PublicURL, cfg.TLSCert)

@@ -1,4 +1,5 @@
-package server_test
+// Package s3test is a stand-in for S3 storage in tests.
+package s3test
 
 import (
 	"bufio"
@@ -15,38 +16,41 @@ import (
 	"testing"
 )
 
-// fakeS3 is a bucket that acts like Backblaze B2: it keeps every version of
+// Fake is a bucket that acts like Backblaze B2: it keeps every version of
 // an object, and a delete without a version only hides the object.
-type fakeS3 struct {
+type Fake struct {
 	*httptest.Server
-	mu      sync.Mutex
-	objects map[string][]fakeVersion // oldest first
+	Mu      sync.Mutex
+	Objects map[string][]Version // oldest first
 	next    int
 	parts   map[string][]byte // of unfinished uploads, by upload id and number
-	puts    []string          // keys written
-	fail    func(string) bool // refuses to write a key
+	Puts    []string          // keys written
+	Fail    func(string) bool // refuses to write a key, if set
 }
 
-type fakeVersion struct {
+// Version is one version of an object.
+type Version struct {
 	id     string
-	data   []byte
-	hidden bool
+	Data   []byte
+	Hidden bool // a delete marker
 }
 
-func newFakeS3(t *testing.T) *fakeS3 {
-	f := &fakeS3{objects: map[string][]fakeVersion{}, parts: map[string][]byte{}}
+// New starts a Fake for the duration of the test. Its key ID is "goodkey";
+// any secret is accepted.
+func New(t testing.TB) *Fake {
+	f := &Fake{Objects: map[string][]Version{}, parts: map[string][]byte{}}
 	f.Server = httptest.NewServer(f)
 	t.Cleanup(f.Close)
 	return f
 }
 
-// keys returns the visible keys with a prefix, sorted.
-func (f *fakeS3) keys(prefix string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+// Keys returns the visible keys with a prefix, sorted.
+func (f *Fake) Keys(prefix string) []string {
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
 	var out []string
-	for k, vs := range f.objects {
-		if strings.HasPrefix(k, prefix) && !vs[len(vs)-1].hidden {
+	for k, vs := range f.Objects {
+		if strings.HasPrefix(k, prefix) && !vs[len(vs)-1].Hidden {
 			out = append(out, k)
 		}
 	}
@@ -54,31 +58,33 @@ func (f *fakeS3) keys(prefix string) []string {
 	return out
 }
 
-func (f *fakeS3) get(key string) []byte {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	vs := f.objects[key]
-	if len(vs) == 0 || vs[len(vs)-1].hidden {
+// Get returns the current content of key, or nil.
+func (f *Fake) Get(key string) []byte {
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	vs := f.Objects[key]
+	if len(vs) == 0 || vs[len(vs)-1].Hidden {
 		return nil
 	}
-	return vs[len(vs)-1].data
+	return vs[len(vs)-1].Data
 }
 
-func (f *fakeS3) add(key string, v fakeVersion) {
+// Add stores a new version of key; call it with Mu held.
+func (f *Fake) Add(key string, v Version) {
 	f.next++
 	v.id = "v" + strconv.Itoa(f.next)
-	f.objects[key] = append(f.objects[key], v)
+	f.Objects[key] = append(f.Objects[key], v)
 }
 
-func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, key, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	q := r.URL.Query()
 	body, _ := io.ReadAll(r.Body)
 	if strings.HasPrefix(r.Header.Get("X-Amz-Content-Sha256"), "STREAMING-") {
 		body = unchunk(body)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
 	fail := func(status int, code string) {
 		w.WriteHeader(status)
 		fmt.Fprintf(w, "<Error><Code>%s</Code><Message>%s</Message></Error>", code, code)
@@ -102,32 +108,33 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Versions []ver
 		}{}
 		var ks []string
-		for k := range f.objects {
+		for k := range f.Objects {
 			ks = append(ks, k)
 		}
 		sort.Strings(ks)
 		for _, k := range ks {
-			vs := f.objects[k]
+			vs := f.Objects[k]
 			for i := len(vs) - 1; i >= 0 && strings.HasPrefix(k, q.Get("prefix")); i-- {
 				name := "Version"
-				if vs[i].hidden {
+				if vs[i].Hidden {
 					name = "DeleteMarker"
 				}
-				res.Versions = append(res.Versions, ver{xml.Name{Local: name}, k, vs[i].id, i == len(vs)-1, "2026-01-01T00:00:00.000Z", len(vs[i].data)})
+				res.Versions = append(res.Versions, ver{xml.Name{Local: name}, k, vs[i].id, i == len(vs)-1, "2026-01-01T00:00:00.000Z", len(vs[i].Data)})
 			}
 		}
 		xml.NewEncoder(w).Encode(res)
 	case r.Method == "GET" && q.Has("uploads"):
 		fmt.Fprint(w, "<ListMultipartUploadsResult></ListMultipartUploadsResult>")
-	case r.Method == "GET":
-		vs := f.objects[key]
-		if len(vs) == 0 || vs[len(vs)-1].hidden {
+	case r.Method == "GET" || r.Method == "HEAD":
+		vs := f.Objects[key]
+		if len(vs) == 0 || vs[len(vs)-1].Hidden {
 			fail(404, "NoSuchKey")
 			return
 		}
 		w.Header().Set("Last-Modified", "Thu, 01 Jan 2026 00:00:00 GMT")
 		w.Header().Set("ETag", `"x"`)
-		w.Write(vs[len(vs)-1].data)
+		w.Header().Set("Content-Length", fmt.Sprint(len(vs[len(vs)-1].Data)))
+		w.Write(vs[len(vs)-1].Data)
 	case r.Method == "POST" && q.Has("uploads"):
 		f.next++
 		fmt.Fprintf(w, "<InitiateMultipartUploadResult><UploadId>u%d</UploadId></InitiateMultipartUploadResult>", f.next)
@@ -143,15 +150,15 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			all = append(all, p...)
 		}
-		f.add(key, fakeVersion{data: all})
+		f.Add(key, Version{Data: all})
 		fmt.Fprint(w, "<CompleteMultipartUploadResult><Bucket>b</Bucket><ETag>x</ETag></CompleteMultipartUploadResult>")
 	case r.Method == "PUT":
-		if f.fail != nil && f.fail(key) {
+		if f.Fail != nil && f.Fail(key) {
 			fail(403, "AccessDenied")
 			return
 		}
-		f.add(key, fakeVersion{data: body})
-		f.puts = append(f.puts, key)
+		f.Add(key, Version{Data: body})
+		f.Puts = append(f.Puts, key)
 		w.Header().Set("ETag", `"x"`)
 	case r.Method == "POST" && q.Has("delete"):
 		var req struct {
@@ -160,18 +167,18 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		xml.Unmarshal(body, &req)
 		for _, o := range req.Object {
 			if o.VersionId == "" {
-				f.add(o.Key, fakeVersion{hidden: true})
+				f.Add(o.Key, Version{Hidden: true})
 				continue
 			}
-			var left []fakeVersion
-			for _, v := range f.objects[o.Key] {
+			var left []Version
+			for _, v := range f.Objects[o.Key] {
 				if v.id != o.VersionId {
 					left = append(left, v)
 				}
 			}
-			f.objects[o.Key] = left
+			f.Objects[o.Key] = left
 			if len(left) == 0 {
-				delete(f.objects, o.Key)
+				delete(f.Objects, o.Key)
 			}
 		}
 		fmt.Fprint(w, "<DeleteResult></DeleteResult>")

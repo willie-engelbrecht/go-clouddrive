@@ -11,17 +11,27 @@
 {{with .Data.ListErr}}<div class="flash err">The snapshots cannot be listed: {{.}}</div>{{end}}
 {{if .Data.Snapshots}}
 <div class="card">
-  <h2>Restore files into a folder</h2>
-  <p>The files that a user, or a shared folder, had at the time of the snapshot are copied into a new folder <strong>{{.Data.Folder}}</strong> in the same place. Their devices then download them like any other new files. Nothing that exists now is changed.</p>
+  <form method="get" action="/admin/backups/restore" class="row">
+    <label>Snapshot<select name="snapshot">{{range .Data.Snapshots}}<option value="{{.Name}}" {{if eq .Name $.Data.Snapshot}}selected{{end}}>{{datetime .Time}}</option>{{end}}</select></label>
+    <button class="ghost" type="submit">Show</button>
+  </form>
+</div>
+<div class="card">
+  <h2>Restore files</h2>
+  <p>The files of a user, a shared folder or a vault as they were at the time of the snapshot. Nothing that exists now is changed.
+  Users and shared folders get them in a new folder <strong>Restore dd-mm-yyyy</strong>. A vault comes back as a second vault
+  <strong>Name (restored dd-mm-yyyy)</strong> with the same password, because its file names are encrypted. The devices of the members download them like any other new files.</p>
+  {{with .Data.SpacesErr}}<p class="flash err">The snapshot cannot be read: {{.}}</p>{{end}}
+  {{if .Data.Spaces}}
   <form method="post" action="/admin/backups/restore" class="settings">
-    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="what" value="files">
-    <label>Snapshot<select name="snapshot">{{range .Data.Snapshots}}<option value="{{.Name}}">{{datetime .Time}}</option>{{end}}</select></label>
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="what" value="files"><input type="hidden" name="snapshot" value="{{.Data.Snapshot}}">
     <label>Whose files<select name="space">
-      {{range .Data.Spaces}}{{if not .Vault}}<option value="{{.ID}}">{{if eq .Kind "personal"}}{{.Owner}}{{else}}Shared folder “{{.Name}}” (of {{.Owner}}){{end}} – {{.Files}} files now</option>{{end}}{{end}}
-    </select><span>Vaults are not listed: their file names are encrypted, so the server cannot restore them into a folder.</span></label>
-    <label>Only this folder (optional)<input name="folder" maxlength="1000" placeholder="Documents/Taxes"></label>
+      {{range .Data.Spaces}}<option value="{{.ID}}" {{if not .OK}}disabled{{end}}>{{.Label}}, {{.Files}} files: {{.How}}</option>{{end}}
+    </select></label>
+    <label>Only this folder (optional; not for vaults)<input name="folder" maxlength="1000" placeholder="Documents/Taxes"></label>
     <button type="submit">Restore files</button>
   </form>
+  {{end}}
   <p class="muted">The server cannot read the files: they stay encrypted with the users' own keys, and only their devices can open them.</p>
 </div>
 <div class="card">
@@ -29,8 +39,8 @@
   <p>If a disk with stored files was lost, this fetches every file that the server's database knows but its volumes lack, from the chosen snapshot.</p>
   <form method="post" action="/admin/backups/restore" class="row">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="what" value="missing">
-    <select name="snapshot">{{range .Data.Snapshots}}<option value="{{.Name}}">{{datetime .Time}}</option>{{end}}</select>
-    <button class="ghost" type="submit">Fetch missing files</button>
+    <input type="hidden" name="snapshot" value="{{.Data.Snapshot}}">
+    <button class="ghost" type="submit">Fetch missing files from this snapshot</button>
   </form>
 </div>
 <div class="card">
@@ -40,9 +50,9 @@
   Afterwards, sign in with an administrator account of the restored server, and sign out and in again on every client.</p>
   <form method="post" action="/admin/backups/restore" class="settings">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="what" value="server">
-    <label>Snapshot<select name="snapshot">{{range .Data.Snapshots}}<option value="{{.Name}}">{{datetime .Time}} ({{bytes .DBSize}} database)</option>{{end}}</select></label>
+    <input type="hidden" name="snapshot" value="{{.Data.Snapshot}}">
     <label class="check"><input type="checkbox" name="confirm">Replace this server's database</label>
-    <button class="danger" type="submit">Restore the whole server</button>
+    <button class="danger" type="submit">Restore the whole server from this snapshot</button>
   </form>
   {{else}}
   <p class="muted">Only a server without files can be restored as a whole, so that nothing is lost by mistake. To recover from a lost server, set up a new one, enter the cloud backup settings and the backup key there, and restore it on this page.</p>
