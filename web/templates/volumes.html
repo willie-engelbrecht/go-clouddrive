@@ -14,7 +14,7 @@
   <table>
     <thead><tr><th>Name</th><th>Path</th><th class="num">Blobs</th><th>Used</th><th class="num">Free</th><th>Status</th><th>Settings</th><th></th></tr></thead>
     <tbody>
-    {{range .Data.Volumes}}
+    {{range .Data}}
     <tr>
       <td><strong>{{.Name}}</strong></td><td class="mono">{{.Path}}</td><td class="num">{{.BlobCount}}</td>
       <td>{{bytes .UsedBytes}}{{if gt .CapacityBytes 0}} of {{bytes .CapacityBytes}}<div class="bar"><span style="width:{{pct .UsedBytes .CapacityBytes}}%"></span></div>{{end}}</td>
@@ -40,28 +40,5 @@
     </tbody>
   </table>
   <p class="muted">"Read-only" keeps serving existing files but stores nothing new there. Only empty volumes can be removed.</p>
-</div>
-<div class="card">
-  <h2>Database backups</h2>
-  {{if .Data.BackupDir}}
-  <form method="post" action="/admin/backups" class="row">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <span class="muted">Daily into <span class="mono">{{.Data.BackupDir}}</span>, keeping the newest {{.Data.BackupKeep}}.</span>
-    <button class="ghost" type="submit">Back up now</button>
-  </form>
-  {{with .Data.BackupErr}}<p class="badge bad">{{.}}</p>{{end}}
-  <table>
-    <thead><tr><th>File</th><th>Written</th><th class="num">Size</th></tr></thead>
-    <tbody>
-    {{range .Data.Backups}}
-    <tr><td class="mono"><a href="/admin/backups/{{.Name}}">{{.Name}}</a></td><td>{{datetime .Time}}</td><td class="num">{{bytes .Size}}</td></tr>
-    {{else}}<tr><td colspan="3" class="muted">No backup yet. The first one is written a few minutes after the server starts.</td></tr>{{end}}
-    </tbody>
-  </table>
-  <p class="muted">These hold the database only (users, tokens, file list, wrapped keys); file contents stay encrypted on the volumes, so back up the volume folders as well.
-  Restore with <span class="mono">gunzip -c FILE | mysql -h HOST -u USER -p DB_NAME</span>.</p>
-  {{else}}
-  <p class="muted">Backups are off. Set <span class="mono">BACKUP_DIR</span> to turn them on.</p>
-  {{end}}
 </div>
 {{end}}

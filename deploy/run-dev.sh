@@ -20,7 +20,7 @@ IMAGE=localhost/gocd-server:latest
 echo "==> building $IMAGE"
 podman build --format docker -f deploy/Containerfile -t "$IMAGE" .
 
-mkdir -p "$DATA_DIR/vol1" "$DATA_DIR/tls"
+mkdir -p "$DATA_DIR/tls"
 
 tls_args=()
 if [ "${NO_TLS:-}" != "1" ]; then
@@ -45,7 +45,7 @@ echo "==> starting $CONTAINER (data: $DATA_DIR -> /data)"
 podman run -d --name "$CONTAINER" \
   --network=host \
   --env-file "$ENV_FILE" \
-  -e DEFAULT_VOLUME_PATH=/data/vol1 \
+  -e DEFAULT_VOLUME_PATH=/data \
   "${tls_args[@]}" \
   -v "$DATA_DIR:/data:Z" \
   --restart=unless-stopped \

@@ -3,8 +3,8 @@
 //
 //	gunzip -c gocd-db-YYYYMMDD-HHMMSS.sql.gz | mysql -h HOST -u USER -p DB_NAME
 //
-// It covers the database only. The encrypted file contents live on the
-// volumes, which are backed up as plain folders.
+// Those files cover the database only. S3 makes daily snapshots of both the
+// database and the encrypted file contents in S3 storage.
 package backup
 
 import (
@@ -163,6 +163,10 @@ func Dump(ctx context.Context, db *sql.DB, w io.Writer) error {
 		return err
 	}
 	defer tx.Rollback()
+	return dump(ctx, tx, w)
+}
+
+func dump(ctx context.Context, tx *sql.Tx, w io.Writer) error {
 	var tables []string
 	rows, err := tx.QueryContext(ctx, `SELECT table_name FROM information_schema.tables
 		WHERE table_schema=DATABASE() AND table_type='BASE TABLE' ORDER BY table_name`)
@@ -199,6 +203,11 @@ func dumpTable(ctx context.Context, tx *sql.Tx, w io.Writer, table string) error
 		return err
 	}
 	fmt.Fprintf(w, "DROP TABLE IF EXISTS %s;\n%s;\n\n", q, create)
+	if table == "s3_backup" {
+		// It holds the key to the bucket. Leaving it out also keeps a restored
+		// copy of the server from changing the backups of the original.
+		return nil
+	}
 	rows, err := tx.QueryContext(ctx, "SELECT * FROM "+q)
 	if err != nil {
 		return err

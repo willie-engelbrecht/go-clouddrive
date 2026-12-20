@@ -29,6 +29,7 @@ var (
 
 type Storage struct {
 	db *db.Store
+	gc sync.Mutex // held while blobs are removed, or must not be
 
 	mu       sync.Mutex
 	vols     []db.Volume // cached for PickVolume
@@ -58,7 +59,7 @@ func (s *Storage) EnsureDefaultVolume(ctx context.Context, path string) error {
 		return err
 	}
 	slog.Info("created default volume", "path", abs)
-	return s.db.CreateVolume(ctx, "default", abs, 0)
+	return s.db.CreateVolume(ctx, "Default Volume", abs, 0)
 }
 
 // PrepareVolume creates the volume directory and checks it is writable.
@@ -149,7 +150,14 @@ func newBlobID() string {
 	return hex.EncodeToString(b)
 }
 
-func blobPath(volPath, id string) string {
+// PauseGC keeps the files of deleted blobs on disk until resume is called.
+func (s *Storage) PauseGC() (resume func()) {
+	s.gc.Lock()
+	return s.gc.Unlock
+}
+
+// BlobPath is where a blob lives on the volume at volPath.
+func BlobPath(volPath, id string) string {
 	return filepath.Join(volPath, id[:2], id[2:4], id)
 }
 
@@ -194,7 +202,7 @@ func (s *Storage) Receive(vol *db.Volume, r io.Reader, wantSize int64, wantSHA s
 	if err := tmp.Close(); err != nil {
 		return nil, err
 	}
-	final := blobPath(vol.Path, id)
+	final := BlobPath(vol.Path, id)
 	if err := os.MkdirAll(filepath.Dir(final), 0o750); err != nil {
 		return nil, err
 	}
@@ -269,7 +277,7 @@ func (s *Storage) AdoptPart(vol *db.Volume, path string, wantSize int64, wantSHA
 		return nil, fmt.Errorf("%w: got %d bytes sha256 %s", ErrHashMismatch, n, sum)
 	}
 	id := newBlobID()
-	final := blobPath(vol.Path, id)
+	final := BlobPath(vol.Path, id)
 	if err := os.MkdirAll(filepath.Dir(final), 0o750); err != nil {
 		return nil, err
 	}
@@ -300,7 +308,7 @@ func (s *Storage) Open(ctx context.Context, blobID string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(blobPath(volPath, blobID))
+	return os.Open(BlobPath(volPath, blobID))
 }
 
 // RunGC deletes unreferenced blobs. A grace period lets downloads that
@@ -319,6 +327,8 @@ func (s *Storage) RunGC(ctx context.Context, grace, every time.Duration) {
 }
 
 func (s *Storage) collect(ctx context.Context, grace time.Duration) {
+	s.gc.Lock()
+	defer s.gc.Unlock()
 	for {
 		dead, err := s.db.DeadBlobs(ctx, time.Now().Add(-grace), 500)
 		if err != nil {
@@ -326,7 +336,7 @@ func (s *Storage) collect(ctx context.Context, grace time.Duration) {
 			return
 		}
 		for _, d := range dead {
-			if err := os.Remove(blobPath(d.Path, d.ID)); err != nil && !os.IsNotExist(err) {
+			if err := os.Remove(BlobPath(d.Path, d.ID)); err != nil && !os.IsNotExist(err) {
 				slog.Warn("blob gc: remove", "blob", d.ID, "err", err)
 				continue
 			}
@@ -394,7 +404,7 @@ func (s *Storage) SweepOrphans(ctx context.Context, grace, tmpGrace time.Duratio
 				return nil
 			}
 			id := d.Name()
-			if len(id) != 32 || rel != blobPath("", id) {
+			if len(id) != 32 || rel != BlobPath("", id) {
 				return nil // not a blob
 			}
 			total++

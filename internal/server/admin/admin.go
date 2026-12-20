@@ -40,6 +40,7 @@ type Admin struct {
 	SecureTLS bool // set the Secure flag on cookies
 	Install   Install
 	Backups   *backup.Backups // nil when backups are off
+	S3        *backup.S3
 	pages     map[string]*template.Template
 	login     *template.Template
 }
@@ -67,7 +68,8 @@ var funcs = template.FuncMap{
 		}
 		return math.Min(100, math.Round(float64(a)*1000/float64(b))/10)
 	},
-	"gb": func(b int64) string { return strconv.FormatFloat(float64(b)/(1<<30), 'f', -1, 64) },
+	"gb":   func(b int64) string { return strconv.FormatFloat(float64(b)/(1<<30), 'f', -1, 64) },
+	"gb10": func(b int64) string { return fmt.Sprintf("%.2f GB", float64(b)/1e9) }, // as storage providers count
 	"speed": func(b, ms int64) string {
 		if ms <= 0 {
 			return "–"
@@ -93,7 +95,7 @@ var assetVersion = func() string {
 
 func New(store *db.Store, m *metrics.Metrics, secure bool, inst Install) (*Admin, error) {
 	a := &Admin{Store: store, Metrics: m, SecureTLS: secure, Install: inst, pages: map[string]*template.Template{}}
-	for _, name := range []string{"dashboard", "users", "tokens", "devices", "volumes", "transfers", "install"} {
+	for _, name := range []string{"dashboard", "users", "tokens", "devices", "volumes", "backups", "transfers", "install"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -131,7 +133,10 @@ func (a *Admin) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/devices/{id}/revoke", a.auth(a.revokeDevice))
 	mux.HandleFunc("GET /admin/volumes", a.auth(a.volumes))
 	mux.HandleFunc("POST /admin/volumes", a.auth(a.createVolume))
+	mux.HandleFunc("GET /admin/backups", a.auth(a.backups))
 	mux.HandleFunc("POST /admin/backups", a.auth(a.backupNow))
+	mux.HandleFunc("POST /admin/backups/s3", a.auth(a.saveS3))
+	mux.HandleFunc("POST /admin/backups/s3/run", a.auth(a.runS3))
 	mux.HandleFunc("GET /admin/backups/{name}", a.auth(a.downloadBackup))
 	mux.HandleFunc("POST /admin/volumes/{id}", a.auth(a.updateVolume))
 	mux.HandleFunc("POST /admin/volumes/{id}/delete", a.auth(a.deleteVolume))
@@ -650,51 +655,14 @@ func (a *Admin) volumes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	out := volumesPage{Volumes: make([]volumeView, len(vs))}
+	out := make([]volumeView, len(vs))
 	for i, v := range vs {
-		out.Volumes[i] = volumeView{Volume: v, Free: storage.VolumeFree(v)}
+		out[i] = volumeView{Volume: v, Free: storage.VolumeFree(v)}
 		if err := storage.CheckVolume(v.Path); err != nil {
-			out.Volumes[i].Problem = err.Error()
-		}
-	}
-	if a.Backups != nil {
-		out.BackupDir, out.BackupKeep = a.Backups.Dir, a.Backups.Keep
-		if out.Backups, err = a.Backups.List(); err != nil {
-			out.BackupErr = err.Error()
+			out[i].Problem = err.Error()
 		}
 	}
 	a.render(w, r, "volumes", "Volumes", out)
-}
-
-type volumesPage struct {
-	Volumes    []volumeView
-	Backups    []backup.Info
-	BackupDir  string // "" when backups are off
-	BackupKeep int
-	BackupErr  string
-}
-
-func (a *Admin) backupNow(w http.ResponseWriter, r *http.Request) {
-	if a.Backups == nil {
-		back(w, r, "/admin/volumes", errors.New("backups are turned off (BACKUP_DIR is empty)"), "")
-		return
-	}
-	info, err := a.Backups.Now(r.Context())
-	back(w, r, "/admin/volumes", err, "Backup written: "+info.Name)
-}
-
-func (a *Admin) downloadBackup(w http.ResponseWriter, r *http.Request) {
-	p := ""
-	if a.Backups != nil {
-		p = a.Backups.Path(r.PathValue("name"))
-	}
-	if p == "" {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+r.PathValue("name")+`"`)
-	http.ServeFile(w, r, p)
 }
 
 func (a *Admin) createVolume(w http.ResponseWriter, r *http.Request) {

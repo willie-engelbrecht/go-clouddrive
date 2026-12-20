@@ -54,10 +54,10 @@ func Load(envFile string) (*Config, error) {
 		PublicURL:         get("PUBLIC_URL", ""),
 		TLSCert:           get("TLS_CERT", ""),
 		TLSKey:            get("TLS_KEY", ""),
-		DefaultVolumePath: get("DEFAULT_VOLUME_PATH", "./data/vol1"),
+		DefaultVolumePath: get("DEFAULT_VOLUME_PATH", "./data"),
 		ClientsDir:        get("CLIENTS_DIR", "dist/clients"),
 	}
-	c.BackupDir = get("BACKUP_DIR", filepath.Join(filepath.Dir(filepath.Clean(c.DefaultVolumePath)), "backups"))
+	c.BackupDir = get("BACKUP_DIR", filepath.Join(c.DefaultVolumePath, "backups"))
 	for _, n := range []struct {
 		key      string
 		dst      *int

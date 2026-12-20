@@ -46,10 +46,10 @@ create tables in `DB_NAME` (migrations run at start-up), and to create and drop
 | `LISTEN_ADDR` | default `:8443` |
 | `PUBLIC_URL` | the URL clients use |
 | `TLS_CERT`, `TLS_KEY` | PEM files; empty = plain HTTP (testing only) |
-| `DEFAULT_VOLUME_PATH` | first storage volume, created if no volume exists |
+| `DEFAULT_VOLUME_PATH` | path of the first storage volume, "Default Volume", created if no volume exists (`/data` in the container) |
 | `MAX_TRANSFERS_PER_USER` | parallel transfers per user before the server answers 429 |
 | `VERSION_RETENTION_DAYS` | days that earlier versions and deleted files are kept (default 30; 0 = not kept) |
-| `BACKUP_DIR` | folder for daily database backups (default: `backups` next to the default volume; empty = off) |
+| `BACKUP_DIR` | folder for daily database backups (default: `backups` in the default volume; empty = off) |
 | `BACKUP_KEEP` | number of database backups to keep (default 7) |
 | `CLIENTS_DIR` | folder with the client installers (default `dist/clients`; the container sets its own) |
 
@@ -65,7 +65,7 @@ The script builds the image from `deploy/Containerfile`, creates
 `~/gocd-data` (override with `DATA_DIR=`), mounts it at `/data`, generates a
 self-signed certificate in `~/gocd-data/tls` (skip with `NO_TLS=1`), starts the
 container `gocd-server` with `--network=host` and waits for the health check.
-Blobs end up in `~/gocd-data/vol1`.
+Encrypted files end up in `~/gocd-data`.
 
 To add more storage, mount another host directory into the container (for
 example `-v /srv/disk2:/data/vol2:Z`) and add `/data/vol2` on the **Volumes**
@@ -98,8 +98,10 @@ podman-compose up -d --build
   `.env`, `compose.yaml` needs no local edits and `git pull` won't conflict. Open the port in the host firewall
   (`sudo firewall-cmd --add-port=8443/tcp --permanent && sudo firewall-cmd --reload`).
 - Data lives in `/opt/go-clouddrive/data` on the host. Set `GOCD_DATA_DIR`
-  to use another folder, which needs the same ownership. Encrypted file blobs
-  are in `vol1/` and the TLS certificate in `tls/`. To read the folder as a
+  to use another folder, which needs the same ownership. It is the first
+  storage volume, "Default Volume", and holds the encrypted files, the TLS
+  certificate (`tls/`) and the database backups (`backups/`). Servers set up
+  before this keep their volume in `vol1/`; nothing moves. To read the folder as a
   rootless user, use `podman unshare ls …`.
 - Run only one server per database. Once a day the server deletes blob files
   its database does not know (older than an hour) and leftover upload files
@@ -120,30 +122,88 @@ podman-compose up -d --build
 
 ### Backups
 
-Back up two things: the database, and the volume folders (`vol1/` and any you
-added), which hold the encrypted file contents.
+The **Backups** page of the admin UI has two kinds:
+
+- **Cloud backup**: a daily snapshot of everything, the database and the
+  encrypted file contents, in a storage bucket.
+- **Database backups on this server**: the database only, on the server's own
+  disk. A quick way back after a mistake, but no help if the disk is lost.
+
+#### Cloud backup (Backblaze B2 or other S3 storage)
+
+[Backblaze B2](https://www.backblaze.com/cloud-storage) stores the first 10 GB
+for free. To use it:
+
+1. On Backblaze create a **private** bucket. Its page shows the **Endpoint**,
+   for example `s3.eu-central-003.backblazeb2.com`.
+2. Under **Application Keys** add a key with **Read and Write** access to that
+   bucket. The master key does not work with the S3 API.
+3. In the admin UI open **Backups**, enter the endpoint, bucket, key ID and
+   application key, and press **Test and save**. The server writes, reads and
+   deletes a small test file, and starts the first backup within a minute.
+
+For another provider choose **Other S3-compatible storage**. The key must be
+allowed to list, read, write and delete objects, including old versions.
+
+- A snapshot is made once a day, and whenever you press **Back up now**. A
+  failed one is tried again every hour; the page shows the reason.
+- Each file is uploaded only once, however many snapshots need it. If the
+  first backup is interrupted, the next attempt goes on where it stopped.
+- The newest snapshots are kept (**Snapshots to keep**, 7 to begin with).
+  Older ones are deleted, with the files that no other snapshot needs. The
+  server deletes them for good, including the hidden versions that B2
+  otherwise keeps (and counts). Do not turn on Object Lock for the bucket.
+- With a **Storage limit** (10 GB to begin with) a backup that would exceed it
+  fails instead of costing money. It counts this server's folder only, in
+  units of 10^9 bytes. If your files do not fit, raise the limit or set it to 0.
+- Give every server its own **folder** in the bucket. Two servers with the
+  same folder would delete each other's files.
+- File contents are encrypted by the clients. The database is not: it shows
+  user names, file names (except in vaults), wrapped keys and password hashes.
+  Keep the bucket private.
+- The bucket's settings and secret key are stored in the server's database, but
+  left out of all backups. Keep a copy of them in your password manager.
+
+The folder in the bucket holds:
+
+```
+volumes/<volume id>/ab/cd/<id>   file contents, laid out as in the volume's folder
+snapshots/<time, UTC>/db.sql.gz  the database
+snapshots/<time, UTC>/files.gz   the list of files the snapshot needs
+```
+
+#### Database backups on the server
 
 The server writes the database to `BACKUP_DIR` as a gzipped SQL file once a
-day and keeps the newest `BACKUP_KEEP` files. The **Volumes** page lists them,
-downloads them, and has a **Back up now** button. By default they are on the
-same disk as the files, so copy them to another machine as well. A backup
-contains wrapped keys and password hashes: keep it private.
+day and keeps the newest `BACKUP_KEEP` files. The page lists them, downloads
+them, and has a **Back up now** button. A backup contains wrapped keys and
+password hashes: keep it private.
 
-Copy the database backup first and the volumes after it. Files uploaded in
-between are then extra, not missing.
+If you use these instead of the cloud backup, also copy them and the volume
+folders to another machine: the database backup first and the volumes after
+it. Files uploaded in between are then extra, not missing.
 
-To restore:
+#### Restore
 
 1. Stop the server.
-2. Load the backup into an empty database:
-   `gunzip -c gocd-db-YYYYMMDD-HHMMSS.sql.gz | mysql -h HOST -u USER -p DB_NAME`
-3. Put the volume folders back if they were lost too, and start the server.
-4. On every client sign out and in again (local files are kept). The client
+2. Load the database backup into an empty database. From the cloud, download
+   `snapshots/<time>/db.sql.gz` of the snapshot you want.
+   `gunzip -c db.sql.gz | mysql -h HOST -u USER -p DB_NAME`
+3. If the files were lost too, put them back. From the cloud, with
+   [rclone](https://rclone.org/) (set up the storage with `rclone config`
+   first), for each volume:
+   `rclone copy REMOTE:BUCKET/go-clouddrive/volumes/1 /opt/go-clouddrive/data`
+   Volume 1 is the first one; `SELECT id, path FROM volumes` shows them all.
+   The files must belong to the container's user, as in
+   [the setup](#run-with-podman-compose-any-host).
+4. Start the server.
+5. On every client sign out and in again (local files are kept). The client
    then compares all files with the server and uploads what was added or
    changed after the backup. Files deleted after the backup come back.
+6. Once everything is back, enter the cloud backup settings again.
 
 The daily clean-up removes stored files the restored database does not know,
-so do step 4 from the computers that have the newest files.
+so do step 5 from the computers that have the newest files.
 
 ### Run without a container
 
@@ -169,8 +229,8 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
   re-encryption of all files). The column shows a pending request and how many
   files still wait to be re-encrypted.
 - **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
-- **Devices** (with the client version each one runs), **Volumes** (also
-  [database backups](#backups)) and **Transfers** (searchable by file name).
+- **Devices** (with the client version each one runs), **Volumes**,
+  [**Backups**](#backups) and **Transfers** (searchable by file name).
 - **Install clients** – copy-and-paste commands that download and install the
   client on a new computer (see below).
 

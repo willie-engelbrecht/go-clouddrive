@@ -444,14 +444,16 @@ func TestAdminUI(t *testing.T) {
 	if !regexp.MustCompile(`<a href="/admin/tokens\?user=\d+">Generate a token</a>`).Match(body) {
 		t.Errorf("no token link after creating a user: %s", body)
 	}
-	for _, p := range []string{"/admin/install", "/admin/tokens", "/admin/devices", "/admin/volumes", "/admin/transfers", "/static/favicon.svg"} {
+	for _, p := range []string{"/admin/install", "/admin/tokens", "/admin/devices", "/admin/volumes", "/admin/backups", "/admin/transfers", "/static/favicon.svg"} {
 		resp, _ := hc.Get(hs.URL + p)
 		resp.Body.Close()
 		if resp.StatusCode != 200 {
 			t.Errorf("%s: status %d", p, resp.StatusCode)
 		}
 	}
-
+	if !strings.Contains(getBody(t, hc, hs.URL+"/admin/volumes"), "Default Volume") {
+		t.Error("no default volume after the first start")
+	}
 }
 
 // adminClient signs in to the admin UI.

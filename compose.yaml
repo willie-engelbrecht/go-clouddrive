@@ -11,8 +11,8 @@
 # .env (or the environment) so this file needs no local edits:
 #   GOCD_BIND      host address to listen on (default 0.0.0.0 = all)
 #   GOCD_PORT      host port (default 8443)
-#   GOCD_DATA_DIR  data folder (default /opt/go-clouddrive/data; file blobs
-#                  in vol1/, the TLS certificate in tls/)
+#   GOCD_DATA_DIR  data folder (default /opt/go-clouddrive/data; encrypted
+#                  files, the TLS certificate in tls/)
 services:
   gocd-server:
     build:
@@ -23,7 +23,7 @@ services:
     environment:
       # Fixed paths inside the container; these win over the same keys in .env.
       LISTEN_ADDR: ":8443"
-      DEFAULT_VOLUME_PATH: /data/vol1
+      DEFAULT_VOLUME_PATH: /data
       CLIENTS_DIR: /usr/share/gocd/clients
       TLS_CERT: /data/tls/server.crt
       TLS_KEY: /data/tls/server.key

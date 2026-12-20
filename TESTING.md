@@ -18,6 +18,8 @@ databases and never touch `DB_NAME`.
 | Recovery key | `TestRecoveryKey`, `TestSealOpen` | sign in without the passphrase; a new key replaces the old one |
 | Passphrase change | `TestChangePassphraseReencrypt` | other devices need the new passphrase; files are re-encrypted |
 | Database backup | `TestBackupRestore` | a dump loads into an empty database with the same rows |
+| Cloud backup | `TestS3Backup`, `TestS3LargeFile` | snapshots share files; what no snapshot needs is deleted, with its hidden versions; damaged files are reported; a failed backup loses nothing; the limit holds; a snapshot restores |
+| Backups page | `TestBackupsPage` | settings are tested before they are saved; the secret key is never shown |
 | Resumable uploads | `TestResumableUpload`, `TestResumableUploadClient` | wrong offsets, early commits, conflicts and bad hashes are refused; an upload survives cut connections |
 | Ignore rules | `TestRules`, `TestIgnoreFile` | pattern matching; ignored files stay local until the rule is removed |
 | Bandwidth limits | `TestRateLimit` | the rate is kept; no limit means no delay |
@@ -72,7 +74,7 @@ On one computer, separate `--config-dir` and sync folders also work.
 
 ### 4. Database backups
 
-1. Admin → **Volumes** → **Back up now**. *Expect:* a new file in the list and
+1. Admin → **Backups** → **Database backups on this server** → **Back up now**. *Expect:* a new file in the list and
    in `BACKUP_DIR`. Download it.
 2. Load it into an **empty** database:
    `gunzip -c gocd-db-….sql.gz | mysql -h HOST -u USER -p EMPTY_DB`.
@@ -159,8 +161,27 @@ On one computer, separate `--config-dir` and sync folders also work.
 11. Delete a file in the vault, then **Restore files…** → **Deleted files** →
     **Delete forever**. *Expect:* it is gone from the list.
 
+### 11. Cloud backup
+
+The automated tests use a stand-in for the storage. To run one against a real
+bucket: `GOCD_TEST_S3="https://s3.REGION.backblazeb2.com BUCKET KEY_ID SECRET"
+go test ./internal/server -run TestS3LargeFile`.
+
+1. Set up a Backblaze bucket as the [README](README.md#backups) says. First
+   enter a wrong application key. *Expect:* "Not saved", with the reason.
+2. Enter the right one. *Expect:* "the bucket works", and within a minute the
+   backup runs and then shows one snapshot.
+3. Press **Back up now**. *Expect:* a second snapshot within seconds, with
+   little uploaded.
+4. Set **Storage limit** below what is stored and back up. *Expect:* it fails
+   and says so. Set it back.
+5. Keep 1 snapshot and back up. *Expect:* the bucket on Backblaze, with hidden
+   files shown, has one folder below `snapshots/`.
+6. Restore to an empty test server as the README says, and sign in with a
+   client. *Expect:* all files arrive and open.
+
 ### Upgrading
 
 1. Back up the database, then upgrade the server only. *Expect:* migration
-   `0005` runs, and clients of the previous version keep syncing.
+   `0006` runs, and clients of the previous version keep syncing.
 2. Let the clients update. *Expect:* nothing is downloaded or uploaded again.

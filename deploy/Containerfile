@@ -30,7 +30,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/gocd-server /usr/local/bin/gocd-server
 COPY --from=clients /out/clients /usr/share/gocd/clients
 ENV LISTEN_ADDR=:8443 \
-    DEFAULT_VOLUME_PATH=/data/vol1 \
+    DEFAULT_VOLUME_PATH=/data \
     CLIENTS_DIR=/usr/share/gocd/clients
 VOLUME ["/data"]
 EXPOSE 8443

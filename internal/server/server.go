@@ -22,6 +22,7 @@ type Server struct {
 	Storage *storage.Storage
 	Metrics *metrics.Metrics
 	Backups *backup.Backups // nil when backups are off
+	S3      *backup.S3
 	Handler http.Handler
 }
 
@@ -58,6 +59,8 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 		bk = &backup.Backups{DB: store.DB, Dir: cfg.BackupDir, Keep: cfg.BackupKeep}
 		adm.Backups = bk
 	}
+	s3 := &backup.S3{Store: store, Storage: st}
+	adm.S3 = s3
 	adm.Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := store.DB.PingContext(r.Context()); err != nil {
@@ -66,7 +69,7 @@ func New(ctx context.Context, cfg *config.Config, dbName string) (*Server, error
 		}
 		w.Write([]byte("ok"))
 	})
-	return &Server{Cfg: cfg, Store: store, Storage: st, Metrics: m, Backups: bk, Handler: logRequests(mux)}, nil
+	return &Server{Cfg: cfg, Store: store, Storage: st, Metrics: m, Backups: bk, S3: s3, Handler: logRequests(mux)}, nil
 }
 
 // RunBackground starts metrics flushing, blob GC and session cleanup.
@@ -77,6 +80,7 @@ func (s *Server) RunBackground(ctx context.Context) {
 	if s.Backups != nil {
 		go s.Backups.Run(ctx)
 	}
+	go s.S3.Run(ctx)
 	go func() {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()

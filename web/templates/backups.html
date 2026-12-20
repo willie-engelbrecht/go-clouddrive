@@ -1,0 +1,79 @@
+{{define "content"}}
+{{$s := .Data.S3}}
+<div class="card">
+  <h2>Cloud backup</h2>
+  {{if .Data.Saved}}
+  <form method="post" action="/admin/backups/s3/run" class="row">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if .Data.Status.Running}}<span class="badge" data-running>running</span>
+    <span>{{if .Data.Status.Total}}{{gb10 .Data.Status.Done}} of {{gb10 .Data.Status.Total}} uploaded{{else}}Preparing…{{end}}</span>
+    {{else}}
+    {{if .Data.Status.Err}}<span class="badge bad">failed</span>{{else if not .Data.Enabled}}<span class="badge">off</span>{{else if .Data.LastOK.Valid}}<span class="badge good">up to date</span>{{else}}<span class="badge">waiting for the first backup</span>{{end}}
+    <span class="muted">{{if .Data.LastOK.Valid}}Last backup {{ago .Data.LastOK.Time}}.{{end}} {{if .Data.Enabled}}Runs once a day.{{else}}The daily backup is turned off.{{end}}</span>
+    <button class="ghost" type="submit">Back up now</button>
+    {{end}}
+  </form>
+  {{with .Data.Status.Err}}<p class="flash err">The backup at {{datetime $.Data.Status.ErrTime}} failed: {{.}}{{if $.Data.Enabled}}<br>The server tries again every hour.{{end}}</p>{{end}}
+  {{with .Data.State}}
+  {{if .Missing}}<p class="flash err">{{.Missing}} stored files are missing or damaged on the server, so the last snapshot does not have them. The server log names them.</p>{{end}}
+  <p>{{gb10 .Stored}}{{if gt $.Data.LimitGB 0.0}} of {{$.Data.LimitGB}} GB{{end}} stored. The last backup uploaded {{bytes .Uploaded}} in {{.Took}}.</p>
+  <table>
+    <thead><tr><th>Snapshot</th><th>Made</th><th class="num">Files</th><th class="num">Database</th></tr></thead>
+    <tbody>{{range .Snapshots}}<tr><td class="mono">{{.Name}}</td><td>{{datetime .Time}}</td><td class="num">{{.Files}}</td><td class="num">{{bytes .DBSize}}</td></tr>{{end}}</tbody>
+  </table>
+  {{end}}
+  {{end}}
+  <p class="muted">Every day the server makes a snapshot of the database and all stored files in a storage bucket. Each file is uploaded only once, however many snapshots need it.</p>
+</div>
+<div class="card">
+  <h2>Cloud backup settings</h2>
+  <form method="post" action="/admin/backups/s3" class="settings" id="s3form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>Storage provider<select name="provider">
+      <option value="b2" {{if .Data.B2}}selected{{end}}>Backblaze B2 (first 10 GB free)</option>
+      <option value="other" {{if not .Data.B2}}selected{{end}}>Other S3-compatible storage</option></select></label>
+    <div class="muted for-b2">
+      <ol>
+        <li>On Backblaze, create a <strong>private</strong> bucket. Its page shows the <strong>Endpoint</strong>.</li>
+        <li>Under <strong>Application Keys</strong>, add a key with <strong>Read and Write</strong> access to that bucket. The master key does not work.</li>
+        <li>Enter both here. The 10 GB limit keeps the backups within the free storage; other data in your Backblaze account counts towards the free 10 GB too.</li>
+      </ol>
+    </div>
+    <label>Endpoint<input name="endpoint" required maxlength="200" value="{{$s.Endpoint}}" placeholder="s3.eu-central-003.backblazeb2.com"></label>
+    <label class="for-other">Region (if your provider needs one)<input name="region" maxlength="60" value="{{$s.Region}}" placeholder="us-east-1"></label>
+    <label>Bucket name<input name="bucket" required maxlength="63" value="{{$s.Bucket}}"></label>
+    <label>Folder in the bucket (use a different one for each server)<input name="folder" required maxlength="100" value="{{$s.Folder}}"></label>
+    <label>Key ID<input name="access_key" required maxlength="200" autocomplete="off" value="{{$s.AccessKey}}"></label>
+    <label>Application key (secret)<input name="secret_key" type="password" maxlength="200" autocomplete="new-password" {{if .Data.Saved}}placeholder="unchanged"{{else}}required{{end}}></label>
+    <label>Snapshots to keep<input name="keep" type="number" min="1" max="365" required value="{{$s.Keep}}"></label>
+    <label>Storage limit (GB, 0 = no limit)<input name="limit_gb" type="number" min="0" step="any" required value="{{$s.LimitGB}}"></label>
+    <label class="check"><input type="checkbox" name="enabled" {{if $s.Enabled}}checked{{end}}>Back up every day</label>
+    <button type="submit">Test and save</button>
+  </form>
+  <p class="muted">File contents are already encrypted by the clients. The database is not: anyone who can read the bucket can see user names, file names (except in vaults) and password hashes, so keep the bucket private.</p>
+</div>
+<div class="card">
+  <h2>Database backups on this server</h2>
+  {{if .Data.BackupDir}}
+  <form method="post" action="/admin/backups" class="row">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <span class="muted">Daily into <span class="mono">{{.Data.BackupDir}}</span>, keeping the newest {{.Data.BackupKeep}}.</span>
+    <button class="ghost" type="submit">Back up now</button>
+  </form>
+  {{with .Data.BackupErr}}<p class="badge bad">{{.}}</p>{{end}}
+  <table>
+    <thead><tr><th>File</th><th>Written</th><th class="num">Size</th></tr></thead>
+    <tbody>
+    {{range .Data.Backups}}
+    <tr><td class="mono"><a href="/admin/backups/{{.Name}}">{{.Name}}</a></td><td>{{datetime .Time}}</td><td class="num">{{bytes .Size}}</td></tr>
+    {{else}}<tr><td colspan="3" class="muted">No backup yet. The first one is written a few minutes after the server starts.</td></tr>{{end}}
+    </tbody>
+  </table>
+  <p class="muted">These hold the database only (users, tokens, file list, wrapped keys); the cloud backup above also covers the file contents.
+  Restore with <span class="mono">gunzip -c FILE | mysql -h HOST -u USER -p DB_NAME</span>.</p>
+  {{else}}
+  <p class="muted">Backups are off. Set <span class="mono">BACKUP_DIR</span> to turn them on.</p>
+  {{end}}
+</div>
+<script src="/static/backups.js?v={{assetVersion}}"></script>
+{{end}}
