@@ -175,6 +175,50 @@ folder only, in units of 10^9 bytes. Give every server its own **folder**: two
 servers with the same folder would delete each other's files. A folder made
 with another backup key is refused.
 
+#### How snapshots work
+
+Everything a restore needs is in the bucket. The server's own database keeps
+only the backup settings and a summary of the last backup for the Backups page.
+That's why a new, empty server can restore from the bucket and the backup key
+alone. Below the folder, each object is encrypted with the backup key:
+
+```
+key-check                         shows which backup key the folder was made with
+files/1/74/46/7446cc5c…           one object per stored file, named by its blob ID
+files/1/a0/3f/a03f91be…
+…
+snapshots/20261220-213515/
+    database.enc                  the whole server database at that moment
+    files.enc                     the files/… objects this snapshot needs
+snapshots/20261220-214129/
+    database.enc
+    files.enc
+```
+
+**One copy per file.** A stored file never changes. An edited file is uploaded
+by the client as new content, and the server stores it as a new blob with a new
+ID. The old blob stays, for version history. So `files/…/7446cc5c…` holds the
+same bytes in every snapshot that lists it. A backup uploads only the blobs the
+bucket doesn't have yet, and all snapshots share the rest.
+
+**A restore** reads `database.enc` of the chosen snapshot. It's a full copy of
+the database at that moment: users, spaces, vault keys, and the `files` table.
+That table maps each path to its blob ID, size and key version.
+
+- **Restore files** takes the rows for the chosen user, folder or vault. For
+  each one it downloads `files/…/<blob ID>`, removes the backup encryption, and
+  stores the blob on a volume. Then it adds the files to the `Restore
+  dd-mm-yyyy` folder, or to the vault copy.
+- **Restore the whole server** loads `database.enc` as the server's database,
+  then downloads every blob it refers to.
+
+**Removing old snapshots.** The server reads `files.enc` of every snapshot it
+keeps, and deletes the blobs none of them list. A blob is deleted only when no
+kept snapshot needs it any more.
+
+Without the backup key, nothing in the bucket can be read, not even by you.
+Keep it somewhere safe.
+
 #### Restore from the cloud
 
 **Backups** → **Restore…** offers three kinds:
