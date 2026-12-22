@@ -30,6 +30,11 @@ File contents are encrypted on the client; the server only stores ciphertext.
   [shared folder](#shared-folders) and [vault](#vaults). Every space has its own
   key. File and folder names in vaults are encrypted.
 
+The layers of encryption, from your device to the server and its [cloud backup](#backups)
+([source](docs/encryption.svg)):
+
+<img src="docs/encryption.png" width="900" alt="Files are encrypted on the computer or phone with your keys, sent over HTTPS, stored encrypted on the server, which has no keys, and encrypted again with the backup key for the cloud backup; database backups on the server are not encrypted again">
+
 ## Server
 
 ### Configuration

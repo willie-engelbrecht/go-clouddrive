@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="600" viewBox="0 0 1120 600" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect width="1120" height="600" fill="#ffffff"/>
+
+  <!-- Device -->
+  <rect x="20" y="40" width="320" height="330" rx="14" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="180" y="74" text-anchor="middle" font-size="19" font-weight="700" fill="#0f172a">Your computer or phone</text>
+  <text x="180" y="96" text-anchor="middle" font-size="13" fill="#475569">desktop client · Android app</text>
+  <!-- plain file -->
+  <rect x="120" y="120" width="120" height="44" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="180" y="147" text-anchor="middle" font-size="14" fill="#0f172a">photo.jpg</text>
+  <line x1="180" y1="166" x2="180" y2="202" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="192" y="190" font-size="12" fill="#1e6fd9">encrypted here</text>
+  <!-- encrypted file -->
+  <rect x="112" y="210" width="136" height="60" rx="8" fill="none" stroke="#1e6fd9" stroke-width="4"/>
+  <rect x="120" y="218" width="120" height="44" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="180" y="245" text-anchor="middle" font-size="14" fill="#0f172a">photo.jpg</text>
+  <text x="180" y="300" text-anchor="middle" font-size="13" fill="#334155">Your passphrase unlocks the keys.</text>
+  <text x="180" y="319" text-anchor="middle" font-size="13" fill="#334155">They never leave the device</text>
+  <text x="180" y="338" text-anchor="middle" font-size="13" fill="#334155">unencrypted.</text>
+
+  <!-- Arrow device -> server -->
+  <line x1="342" y1="240" x2="418" y2="240" stroke="#16a34a" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="380" y="226" text-anchor="middle" font-size="13" font-weight="700" fill="#16a34a">HTTPS</text>
+  <text x="380" y="262" text-anchor="middle" font-size="12" fill="#475569">(TLS)</text>
+
+  <!-- Server -->
+  <rect x="420" y="40" width="320" height="330" rx="14" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="580" y="74" text-anchor="middle" font-size="19" font-weight="700" fill="#0f172a">Server</text>
+  <text x="580" y="96" text-anchor="middle" font-size="13" fill="#475569">has no keys: cannot read files</text>
+  <!-- stored file -->
+  <text x="500" y="128" text-anchor="middle" font-size="13" font-weight="600" fill="#334155">Disk</text>
+  <rect x="442" y="138" width="116" height="56" rx="8" fill="none" stroke="#1e6fd9" stroke-width="4"/>
+  <rect x="450" y="146" width="100" height="40" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="500" y="171" text-anchor="middle" font-size="13" fill="#0f172a">photo.jpg</text>
+  <!-- database -->
+  <text x="660" y="128" text-anchor="middle" font-size="13" font-weight="600" fill="#334155">Database</text>
+  <rect x="590" y="138" width="140" height="56" rx="8" fill="#ffffff" stroke="#64748b"/>
+  <text x="660" y="162" text-anchor="middle" font-size="12" fill="#0f172a">users, file list,</text>
+  <text x="660" y="179" text-anchor="middle" font-size="12" fill="#0f172a">locked keys</text>
+  <text x="580" y="232" text-anchor="middle" font-size="13" fill="#334155">File contents stay encrypted.</text>
+  <text x="580" y="251" text-anchor="middle" font-size="13" fill="#334155">File names, sizes and dates are</text>
+  <text x="580" y="270" text-anchor="middle" font-size="13" fill="#334155">readable (vault names are not).</text>
+  <text x="580" y="300" text-anchor="middle" font-size="13" fill="#334155">The keys are stored locked:</text>
+  <text x="580" y="319" text-anchor="middle" font-size="13" fill="#334155">useless without your passphrase</text>
+  <text x="580" y="338" text-anchor="middle" font-size="13" fill="#334155">or recovery key.</text>
+
+  <!-- Arrow server -> bucket -->
+  <line x1="742" y1="240" x2="818" y2="240" stroke="#ea580c" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="780" y="210" text-anchor="middle" font-size="13" font-weight="700" fill="#ea580c">Cloud</text>
+  <text x="780" y="226" text-anchor="middle" font-size="13" font-weight="700" fill="#ea580c">backup</text>
+  <text x="780" y="262" text-anchor="middle" font-size="12" fill="#475569">encrypted</text>
+  <text x="780" y="277" text-anchor="middle" font-size="12" fill="#475569">again</text>
+
+  <!-- Bucket -->
+  <rect x="820" y="40" width="280" height="330" rx="14" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="960" y="74" text-anchor="middle" font-size="19" font-weight="700" fill="#0f172a">Storage bucket</text>
+  <text x="960" y="96" text-anchor="middle" font-size="13" fill="#475569">Backblaze B2 or other S3</text>
+  <!-- double-wrapped file -->
+  <rect x="834" y="130" width="132" height="72" rx="10" fill="none" stroke="#ea580c" stroke-width="4"/>
+  <rect x="842" y="138" width="116" height="56" rx="8" fill="none" stroke="#1e6fd9" stroke-width="4"/>
+  <rect x="850" y="146" width="100" height="40" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="900" y="171" text-anchor="middle" font-size="13" fill="#0f172a">photo.jpg</text>
+  <!-- wrapped database -->
+  <rect x="976" y="130" width="112" height="72" rx="10" fill="none" stroke="#ea580c" stroke-width="4"/>
+  <rect x="984" y="138" width="96" height="56" rx="8" fill="#ffffff" stroke="#64748b"/>
+  <text x="1032" y="171" text-anchor="middle" font-size="13" fill="#0f172a">database</text>
+  <text x="960" y="232" text-anchor="middle" font-size="13" fill="#334155">Files have two layers, the</text>
+  <text x="960" y="251" text-anchor="middle" font-size="13" fill="#334155">database one: nothing is</text>
+  <text x="960" y="270" text-anchor="middle" font-size="13" fill="#334155">readable without the backup key.</text>
+  <text x="960" y="300" text-anchor="middle" font-size="13" fill="#334155">The provider sees only how many</text>
+  <text x="960" y="319" text-anchor="middle" font-size="13" fill="#334155">objects there are and their sizes.</text>
+
+  <!-- Local database backup -->
+  <line x1="580" y1="372" x2="580" y2="418" stroke="#475569" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <rect x="440" y="420" width="280" height="62" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-dasharray="6 4"/>
+  <text x="580" y="446" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Database backups on the server</text>
+  <text x="580" y="468" text-anchor="middle" font-size="12" fill="#475569">not encrypted again · no file contents</text>
+
+  <!-- Legend -->
+  <rect x="20" y="524" width="1080" height="56" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="44" y="542" width="34" height="20" rx="4" fill="none" stroke="#1e6fd9" stroke-width="4"/>
+  <text x="88" y="557" font-size="13" fill="#0f172a">Encrypted with your keys (AES-256-GCM, a new key for every file)</text>
+  <rect x="520" y="542" width="34" height="20" rx="4" fill="none" stroke="#ea580c" stroke-width="4"/>
+  <text x="564" y="557" font-size="13" fill="#0f172a">Encrypted with the server's backup key</text>
+  <line x1="850" y1="552" x2="884" y2="552" stroke="#16a34a" stroke-width="3"/>
+  <text x="894" y="557" font-size="13" fill="#0f172a">Encrypted in transit (TLS)</text>
+</svg>
