@@ -73,6 +73,8 @@ h2 { font-size: 16px; margin: 0 0 12px; }
 .tile .k { color: var(--text-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 .tile .v { font-size: 24px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .tile .s { color: var(--text-secondary); font-size: 12px; }
+a.tile { display: block; color: inherit; }
+a.tile:hover { border-color: var(--brand-600); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(420px, calc((100% - 18px) / 2)), 1fr)); gap: 18px; }
 .chart { position: relative; height: 240px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

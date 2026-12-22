@@ -12,7 +12,12 @@
   <div class="tile"><div class="k">Device</div><div class="v">{{$dev.Name}}</div><div class="s">{{$dev.Username}} · {{$dev.OS}} · {{or $dev.Version "version unknown"}}</div></div>
   <div class="tile"><div class="k">Files</div><div class="v" data-t="Files">{{.Data.Totals.Files}}</div><div class="s"><span data-t="Dirs">{{.Data.Totals.Dirs}}</span> folders of {{$dev.Username}}</div></div>
   {{else}}
-  <div class="tile"><div class="k">Users</div><div class="v" data-t="Users">{{.Data.Totals.Users}}</div><div class="s"><span data-t="Devices">{{.Data.Totals.Devices}}</span> active devices</div></div>
+  {{with .Data.Backup}}<a class="tile" href="/admin/backups"><div class="k">Backups</div>
+    {{if not .Saved}}<div class="v">Not set up</div><div class="s">Set up a cloud backup</div>
+    {{else}}<div class="v">{{.Snapshots}} snapshot{{if ne .Snapshots 1}}s{{end}}</div>
+    <div class="s">{{if eq .Status.Job "backup"}}<span class="badge">backing up</span>{{else if .Status.Err}}<span class="badge bad">failed</span>{{else if not .Enabled}}<span class="badge">off</span>{{else if .LastOK.Valid}}<span class="badge good">successful</span>{{else}}<span class="badge">waiting</span>{{end}}
+      {{if .LastOK.Valid}}last {{if .Status.Err}}good {{end}}backup {{ago .LastOK.Time}}{{else}}no backup yet{{end}}</div>{{end}}
+  </a>{{end}}
   <div class="tile"><div class="k">Files</div><div class="v" data-t="Files">{{.Data.Totals.Files}}</div><div class="s"><span data-t="Dirs">{{.Data.Totals.Dirs}}</span> folders</div></div>
   {{end}}
   <div class="tile"><div class="k">Stored</div><div class="v" data-b="StoredCipher">{{bytes .Data.Totals.StoredCipher}}</div><div class="s">encrypted, <span data-b="StoredPlain">{{bytes .Data.Totals.StoredPlain}}</span> of user data</div></div>

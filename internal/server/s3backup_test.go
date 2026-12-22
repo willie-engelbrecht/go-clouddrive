@@ -486,6 +486,9 @@ func TestBackupsPage(t *testing.T) {
 	c.upload("a.txt", 0, []byte("first"), 200)
 
 	hc := adminClient(t, hs)
+	if b := getBody(t, hc, hs.URL+"/admin/"); !strings.Contains(b, `<div class="v">Not set up</div>`) {
+		t.Errorf("the dashboard does not say backups are not set up")
+	}
 	page := getBody(t, hc, hs.URL+"/admin/backups")
 	if !strings.Contains(page, `value="b2" selected`) || !strings.Contains(page, `name="limit_gb" type="number" min="0" step="any" required value="10"`) {
 		t.Error("Backblaze with a 10 GB limit is not the default")
@@ -571,6 +574,10 @@ func TestBackupsPage(t *testing.T) {
 	}
 	if page = getBody(t, hc, hs.URL+"/admin/backups"); !strings.Contains(page, "up to date") || !strings.Contains(page, "daily at 03:15") {
 		t.Errorf("the page does not show the backup: %s", page)
+	}
+	if b := getBody(t, hc, hs.URL+"/admin/"); !strings.Contains(b, `<div class="v">1 snapshot</div>`) ||
+		!strings.Contains(b, `<span class="badge good">successful</span>`) || !strings.Contains(b, "last backup just now") {
+		t.Errorf("the dashboard does not show the backup")
 	}
 	if page = getBody(t, hc, hs.URL+"/admin/backups/restore"); !strings.Contains(page, "Restore files</button>") || strings.Contains(page, "Restore the whole server</button>") {
 		t.Errorf("the restore page: %s", page)

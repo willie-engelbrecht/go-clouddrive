@@ -283,7 +283,7 @@ bin/gocd-server -env .env
 
 Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 
-- **Dashboard** – users, files, stored bytes, total data in and out, latency,
+- **Dashboard** – cloud backup status (snapshots, last backup), files, stored bytes, total data in and out, latency,
   and charts for bandwidth, latency, file count and transfers (1 h to 30 days).
   It updates in place every 2 seconds over server-sent events
   (`/admin/api/stream`). The server stores metrics every 15 seconds, so the

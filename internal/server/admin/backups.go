@@ -43,6 +43,27 @@ type backupsPage struct {
 	NewKey  bool   // it was just made
 }
 
+// backupTile is what the dashboard shows about the cloud backup.
+type backupTile struct {
+	Saved, Enabled bool
+	Snapshots      int
+	LastOK         sql.NullTime
+	Status         backup.Status
+}
+
+func (a *Admin) backupTile(ctx context.Context) (*backupTile, error) {
+	saved, err := a.Store.GetS3Backup(ctx)
+	if err != nil || saved == nil {
+		return &backupTile{}, err
+	}
+	t := &backupTile{Saved: true, Enabled: saved.Enabled, LastOK: saved.LastOK, Status: a.S3.Status()}
+	var st backup.State
+	if saved.State != "" && json.Unmarshal([]byte(saved.State), &st) == nil {
+		t.Snapshots = len(st.Snapshots)
+	}
+	return t, nil
+}
+
 func (a *Admin) backups(w http.ResponseWriter, r *http.Request) {
 	a.renderBackups(w, r, nil, "")
 }

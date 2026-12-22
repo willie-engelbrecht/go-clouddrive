@@ -338,7 +338,12 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	a.render(w, r, "dashboard", "Dashboard", map[string]any{"Totals": t, "Devices": devs, "Device": dev})
+	bt, err := a.backupTile(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	a.render(w, r, "dashboard", "Dashboard", map[string]any{"Totals": t, "Devices": devs, "Device": dev, "Backup": bt})
 }
 
 // totals returns the dashboard tiles of a device, or of the whole server
