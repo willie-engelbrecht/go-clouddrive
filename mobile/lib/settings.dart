@@ -125,7 +125,7 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: AppBar(title: const Text('Settings')),
       body: s == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: const EdgeInsets.only(bottom: 16), children: [
+          : ListView(padding: EdgeInsets.only(bottom: 16 + MediaQuery.paddingOf(context).bottom), children: [
               const _Header('Server'),
               _Card(ListTile(title: const Text('Server'), subtitle: Text(s['serverUrl'] as String))),
               _Card(ListTile(title: const Text('Signed in as'), subtitle: Text(s['username'] as String))),
