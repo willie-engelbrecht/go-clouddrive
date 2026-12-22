@@ -15,7 +15,11 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.util.Base64
@@ -110,8 +114,22 @@ class Api(base: String, pin: String, private val version: String) {
             val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
             val c = OkHttpClient.Builder().sslSocketFactory(ctx.socketFactory, tm).hostnameVerifier { _, _ -> true }
                 .connectTimeout(15, TimeUnit.SECONDS).build()
-            c.newCall(Request.Builder().url(url.trimEnd('/') + "$PREFIX/ping").build()).execute().close()
+            val r = Request.Builder().url(url.trimEnd('/') + "$PREFIX/ping").build()
+            try {
+                c.newCall(r).execute().close()
+            } catch (e: IOException) {
+                throw unreachable(r, e) ?: e
+            }
             return seen.ifEmpty { null }
+        }
+
+        /** A clear message when the phone cannot connect to the server at all; null for other errors. */
+        fun unreachable(r: Request, e: IOException): IOException? {
+            val cannotConnect = e is ConnectException || e is NoRouteToHostException || e is UnknownHostException ||
+                (e is SocketTimeoutException && e.message?.startsWith("failed to connect", true) == true)
+            if (!cannotConnect) return null
+            return IOException("Can't reach the server at ${r.url.host}. " +
+                "Check that this phone is on the same network or VPN as the server.", e)
         }
 
         fun b64(b: ByteArray): String = Base64.getEncoder().encodeToString(b)
@@ -134,7 +152,7 @@ class Api(base: String, pin: String, private val version: String) {
                 if (c is UntrustedCertException) throw c
                 c = c.cause
             }
-            throw e
+            throw unreachable(r, e) ?: e
         }
         if (!resp.isSuccessful) {
             val body = resp.body?.string() ?: ""
