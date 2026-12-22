@@ -168,7 +168,7 @@ func (a *App) showHistory() {
 		})
 		small := container.NewThemeOverride(container.NewBorder(
 			container.NewPadded(container.NewVBox(
-				container.NewBorder(nil, nil, nil, container.NewHBox(refresh, clear), search),
+				container.NewBorder(nil, nil, nil, container.NewThemeOverride(container.NewHBox(refresh, clear), actionButton{smallText{}}), search),
 				summary)),
 			nil, nil, nil, container.NewThemeOverride(container.New(fit, table), tableText{})), smallText{})
 		w.SetContent(small)

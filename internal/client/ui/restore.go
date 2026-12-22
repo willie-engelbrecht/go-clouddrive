@@ -124,7 +124,7 @@ func (a *App) buildRestore(w fyne.Window) {
 		container.NewTabItem("Deleted files", container.NewBorder(
 			container.NewBorder(nil, nil, where, nil, search), nil, nil, nil, trash.view)),
 		container.NewTabItem("Earlier versions", container.NewBorder(
-			container.NewBorder(nil, nil, nil, choose, file), nil, nil, nil, versions.view)),
+			container.NewBorder(nil, nil, nil, action(choose), file), nil, nil, nil, versions.view)),
 	)
 	w.SetContent(container.NewPadded(container.NewBorder(nil, msg, nil, nil, tabs)))
 	if len(names) > 0 {
@@ -166,13 +166,13 @@ func (a *App) versionList(msg *widget.Label, space func() int64, reload func(), 
 		func() fyne.CanvasObject {
 			lb := widget.NewLabel("")
 			lb.Truncation = fyne.TextTruncateEllipsis
-			return container.NewBorder(nil, nil, nil, container.NewHBox(widget.NewButton("Restore", nil), widget.NewButton("Delete forever", nil)), lb)
+			return container.NewBorder(nil, nil, nil, action(container.NewHBox(widget.NewButton("Restore", nil), widget.NewButton("Delete forever", nil))), lb)
 		},
 		func(i widget.ListItemID, o fyne.CanvasObject) {
 			v := l.rows[i]
 			c := o.(*fyne.Container)
 			c.Objects[0].(*widget.Label).SetText(text(v))
-			buttons := c.Objects[1].(*fyne.Container)
+			buttons := c.Objects[1].(*container.ThemeOverride).Content.(*fyne.Container)
 			del := buttons.Objects[1].(*widget.Button)
 			del.Hidden = l.forever == nil || !l.forever()
 			del.OnTapped = func() {

@@ -94,7 +94,7 @@ func (a *App) showLogin() {
 		widget.NewFormItem("Server", server),
 		widget.NewFormItem("Username", user),
 		widget.NewFormItem("Token", token),
-		widget.NewFormItem("Sync folder", container.NewBorder(nil, nil, nil, browse, folder)),
+		widget.NewFormItem("Sync folder", container.NewBorder(nil, nil, nil, action(browse), folder)),
 	)
 	w.SetContent(container.NewPadded(container.NewVBox(
 		container.NewHBox(logo, container.NewVBox(title, sub)),
@@ -102,7 +102,7 @@ func (a *App) showLogin() {
 		form,
 		progress,
 		errLabel,
-		container.NewHBox(layoutSpacer(), signIn),
+		action(container.NewHBox(layoutSpacer(), signIn)),
 	)))
 	fitHeight(w, 460)
 	w.Canvas().Focus(server)

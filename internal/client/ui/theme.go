@@ -5,6 +5,7 @@ import (
 	"image/color"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -100,16 +101,25 @@ func variantIndex() int {
 	return 0
 }
 
-// greyButton is blueTheme with a dark grey button and white text, for a
-// button that must stand out without looking like the main action.
-type greyButton struct{ blueTheme }
+// actionButton gives buttons the brand blue background and white text, so
+// all buttons look the same. It turns all text white, so it wraps only
+// buttons or rows of buttons. Theme is the theme around them.
+type actionButton struct{ fyne.Theme }
 
-func (t greyButton) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
+func (t actionButton) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
 	switch n {
-	case theme.ColorNameButton:
-		return color.NRGBA{0x55, 0x55, 0x55, 0xff}
-	case theme.ColorNameForeground:
+	case theme.ColorNameButton, theme.ColorNamePrimary:
+		if v == theme.VariantDark {
+			return brand500
+		}
+		return brand600
+	case theme.ColorNameForeground, theme.ColorNameForegroundOnPrimary:
 		return color.NRGBA{0xff, 0xff, 0xff, 0xff}
 	}
-	return t.blueTheme.Color(n, v)
+	return t.Theme.Color(n, v)
+}
+
+// action shows a button, or a row of only buttons, in the blue button style.
+func action(o fyne.CanvasObject) fyne.CanvasObject {
+	return container.NewThemeOverride(o, actionButton{blueTheme{}})
 }

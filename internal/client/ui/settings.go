@@ -67,7 +67,7 @@ func (a *App) buildSettings(w fyne.Window) {
 	msg := widget.NewLabel("")
 	msg.Wrapping = fyne.TextWrapWord
 
-	folderItem := widget.NewFormItem("Sync folder", container.NewBorder(nil, nil, nil, browse, folder))
+	folderItem := widget.NewFormItem("Sync folder", container.NewBorder(nil, nil, nil, action(browse), folder))
 	foldersBtn := widget.NewButton("Choose folders…", a.showChooseFolders)
 	folderItem.HintText = "This folder is your Go-CloudDrive mount point."
 	if cloudfiles.Supported {
@@ -75,7 +75,7 @@ func (a *App) buildSettings(w fyne.Window) {
 	}
 	form := widget.NewForm(
 		folderItem,
-		widget.NewFormItem("Synced folders", container.NewHBox(foldersBtn)),
+		widget.NewFormItem("Synced folders", container.NewHBox(action(foldersBtn))),
 		widget.NewFormItem("Parallel uploads", upSel),
 		widget.NewFormItem("Parallel downloads", downSel),
 		widget.NewFormItem("Upload limit (KB/s)", upLimit),
@@ -132,7 +132,7 @@ func (a *App) buildSettings(w fyne.Window) {
 	note := widget.NewLabel("Changing the sync folder starts a fresh sync into the new folder; the old folder is left as it is.")
 	note.Wrapping = fyne.TextWrapWord
 	w.SetContent(container.NewPadded(container.NewVBox(form, note, msg,
-		container.NewHBox(passBtn, recoveryBtn, layoutSpacer(), widget.NewButton("Close", func() { a.visible["settings"] = false; w.Hide() }), save))))
+		action(container.NewHBox(passBtn, recoveryBtn, layoutSpacer(), widget.NewButton("Close", func() { a.visible["settings"] = false; w.Hide() }), save)))))
 	fitHeight(w, 600)
 }
 

@@ -96,19 +96,20 @@ func (a *App) buildSharing(w fyne.Window) {
 		a.call(func(ctx context.Context) error { return a.c.Invite(ctx, sp.ID, name, r) }, report(done))
 	})
 	invite.Importance = widget.HighImportance
-	inviteRow := container.NewBorder(nil, nil, nil, container.NewHBox(role, invite), user)
+	inviteRow := container.NewBorder(nil, nil, nil, container.NewHBox(role, action(invite)), user)
 	leave := widget.NewButton("Leave or delete…", nil)
+	leaveBox := action(leave)
 
 	showMembers = func() {
 		members.RemoveAll()
 		sp := current()
 		if sp == nil {
 			inviteRow.Hide()
-			leave.Hide()
+			leaveBox.Hide()
 			return
 		}
 		owner := sp.Role == "owner"
-		leave.Show()
+		leaveBox.Show()
 		if owner {
 			inviteRow.Show()
 		} else {
@@ -127,11 +128,11 @@ func (a *App) buildSharing(w fyne.Window) {
 			for _, m := range ms {
 				row := container.NewHBox(widget.NewLabel(m.Username), layoutSpacer(), widget.NewLabel(roleNames[m.Role]))
 				if owner && m.Role != "owner" {
-					row.Add(widget.NewButton("Remove", func() {
+					row.Add(action(widget.NewButton("Remove", func() {
 						a.confirm("Remove", fmt.Sprintf("Stop sharing %q with %s?\nThey keep the files already on their computers.", sp.Name, m.Username), func() {
 							a.call(func(ctx context.Context) error { return a.c.API().RemoveMember(ctx, sp.ID, m.UserID) }, report(m.Username+" was removed."))
 						})
-					}))
+					})))
 				}
 				members.Add(row)
 			}
@@ -211,8 +212,8 @@ func (a *App) buildSharing(w fyne.Window) {
 
 	intro := widget.NewLabel("Shared folders are encrypted too: only the people you invite can read them.\nThey use the owner's storage quota.")
 	w.SetContent(container.NewPadded(container.NewBorder(
-		container.NewVBox(intro, container.NewBorder(nil, nil, nil, create, name), widget.NewSeparator(),
-			container.NewBorder(nil, nil, widget.NewLabel("Folder"), leave, folderSel)),
+		container.NewVBox(intro, container.NewBorder(nil, nil, nil, action(create), name), widget.NewSeparator(),
+			container.NewBorder(nil, nil, widget.NewLabel("Folder"), leaveBox, folderSel)),
 		container.NewVBox(inviteRow, msg), nil, nil,
 		container.NewVScroll(members))))
 	refresh(a.shareID)

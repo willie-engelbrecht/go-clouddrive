@@ -110,6 +110,6 @@ func (a *App) showUpdate(u *proto.ClientUpdate) {
 		copyBtn := widget.NewButton("Copy command", func() { a.fyne.Clipboard().SetContent(u.Command) })
 		copyBtn.Importance = widget.HighImportance
 		w.SetContent(container.NewPadded(container.NewVBox(msg, cmd,
-			container.NewHBox(layoutSpacer(), widget.NewButton("Close", func() { a.visible[name] = false; w.Hide() }), copyBtn))))
+			action(container.NewHBox(layoutSpacer(), widget.NewButton("Close", func() { a.visible[name] = false; w.Hide() }), copyBtn)))))
 	})
 }

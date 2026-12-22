@@ -92,7 +92,7 @@ func (a *App) showChangePassphrase(reason string, reencrypt bool) {
 		widget.NewFormItem("Repeat", repeat),
 	)
 	w.SetContent(container.NewPadded(container.NewVBox(info, form, reenc, hint, progress, msg,
-		container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), change))))
+		action(container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), change)))))
 	fitHeight(w, 500)
 	w.CenterOnScreen()
 	w.Show()
@@ -226,7 +226,7 @@ func (a *App) showRecoveryKeyThen(key, intro string, closed func()) {
 		}
 	})
 	w.SetContent(container.NewPadded(container.NewVBox(info, widget.NewSeparator(), keyLabel, widget.NewSeparator(),
-		container.NewHBox(copyBtn, layoutSpacer(), done))))
+		action(container.NewHBox(copyBtn, layoutSpacer(), done)))))
 	fitHeight(w, 520)
 	w.CenterOnScreen()
 	w.Show()

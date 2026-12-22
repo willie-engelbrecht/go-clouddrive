@@ -98,6 +98,6 @@ func (a *App) buildPair(w fyne.Window) {
 	}
 	newCode = widget.NewButton("Generate New Code", get)
 	w.SetContent(container.NewPadded(container.NewBorder(intro,
-		container.NewVBox(msg, container.NewHBox(container.NewThemeOverride(newCode, greyButton{}))), nil, nil, img)))
+		container.NewVBox(msg, container.NewHBox(action(newCode))), nil, nil, img)))
 	get()
 }

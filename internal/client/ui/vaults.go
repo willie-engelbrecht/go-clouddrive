@@ -80,7 +80,7 @@ func (a *App) buildVaults(w fyne.Window) {
 	w.SetContent(container.NewPadded(container.NewBorder(
 		container.NewVBox(intro, widget.NewSeparator()),
 		container.NewVBox(widget.NewSeparator(), name, container.NewGridWithColumns(2, pass, repeat),
-			container.NewHBox(layoutSpacer(), create), msg), nil, nil,
+			action(container.NewHBox(layoutSpacer(), create)), msg), nil, nil,
 		container.NewVScroll(list))))
 	a.refreshVaults()
 }
@@ -111,7 +111,7 @@ func (a *App) vaultRow(v core.Vault) fyne.CanvasObject {
 	} else {
 		buttons.Add(widget.NewButton("Members…", func() { a.showSharingOf(v.ID) }))
 	}
-	return container.NewBorder(nil, nil, widget.NewIcon(icon), buttons, label)
+	return container.NewBorder(nil, nil, widget.NewIcon(icon), action(buttons), label)
 }
 
 // vaultsChanged updates what shows the vaults' state.
@@ -192,7 +192,7 @@ func (a *App) buildUnlock(w fyne.Window, v core.Vault) {
 	unlock.Importance = widget.HighImportance
 	pass.OnSubmitted = func(string) { submit() }
 	w.SetContent(container.NewPadded(container.NewVBox(title, pass, msg,
-		container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), unlock))))
+		action(container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), unlock)))))
 	fitHeight(w, 420)
 	w.Canvas().Focus(pass)
 }
@@ -243,7 +243,7 @@ func (a *App) showVaultPassword(v core.Vault, recovery string) {
 		})
 		save.Importance = widget.HighImportance
 		w.SetContent(container.NewPadded(container.NewVBox(info, form, msg,
-			container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), save))))
+			action(container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), save)))))
 		fitHeight(w, 460)
 	})
 }

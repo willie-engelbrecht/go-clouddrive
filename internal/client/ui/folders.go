@@ -53,6 +53,6 @@ func (a *App) buildChooseFolders(w fyne.Window) {
 	scroll := container.NewVScroll(list)
 	scroll.SetMinSize(fyne.NewSize(0, min(list.MinSize().Height, 300)))
 	w.SetContent(container.NewPadded(container.NewVBox(intro, scroll, msg,
-		container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), save))))
+		action(container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", closeWin), save)))))
 	fitHeight(w, 480)
 }

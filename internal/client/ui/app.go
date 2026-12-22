@@ -143,7 +143,7 @@ func showFatal(fa fyne.App, title, msg string) {
 	w.SetContent(container.NewPadded(container.NewVBox(
 		widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		widget.NewLabel(msg),
-		widget.NewButton("Close", fa.Quit))))
+		action(widget.NewButton("Close", fa.Quit)))))
 	w.ShowAndRun()
 }
 
@@ -391,7 +391,7 @@ func (a *App) confirm(title, msg string, yes func()) {
 	ok := widget.NewButton(title, func() { w.Close(); yes() })
 	ok.Importance = widget.HighImportance
 	w.SetContent(container.NewPadded(container.NewVBox(widget.NewLabel(msg),
-		container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", w.Close), ok))))
+		action(container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", w.Close), ok)))))
 	w.CenterOnScreen()
 	w.Show()
 }
