@@ -33,7 +33,7 @@ import (
 type Prompter interface {
 	// TrustCertificate asks whether to trust a server certificate that is
 	// not signed by a known authority (e.g. self-signed).
-	TrustCertificate(fingerprint string) bool
+	TrustCertificate(fingerprint string, changed bool) bool
 	// NewPassphrase asks for a new encryption passphrase (first device).
 	NewPassphrase() (string, error)
 	// Passphrase asks for the existing passphrase; retry is true after a
@@ -176,7 +176,7 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 	_, err = api.Ping(ctx)
 	var untrusted *apiclient.UntrustedCertError
 	if errors.As(err, &untrusted) {
-		if !p.TrustCertificate(untrusted.Fingerprint) {
+		if !p.TrustCertificate(untrusted.Fingerprint, untrusted.Changed) {
 			return errors.New("the server's certificate was not trusted")
 		}
 		pin = untrusted.Fingerprint

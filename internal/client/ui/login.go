@@ -117,7 +117,7 @@ type guiPrompter struct {
 
 var errCancelled = errors.New("cancelled")
 
-func (p *guiPrompter) TrustCertificate(fp string) bool {
+func (p *guiPrompter) TrustCertificate(fp string, changed bool) bool {
 	ch := make(chan bool, 1)
 	fyne.Do(func() {
 		pretty := strings.ToUpper(fp)
@@ -125,9 +125,16 @@ func (p *guiPrompter) TrustCertificate(fp string) bool {
 		for i := 0; i < len(pretty); i += 16 {
 			groups = append(groups, pretty[i:min(i+16, len(pretty))])
 		}
-		msg := widget.NewLabel("The server uses a certificate that is not signed by a known authority " +
+		text := "The server uses a certificate that is not signed by a known authority " +
 			"(for example a self-signed certificate).\n\nOnly continue if this fingerprint matches the one " +
-			"your administrator gave you:")
+			"your administrator gave you:"
+		if changed {
+			text = "The server's certificate has changed since this computer last connected. That is expected " +
+				"after the server was reinstalled or got a new certificate; otherwise someone may be " +
+				"intercepting the connection.\n\nOnly continue if this fingerprint matches the one on the " +
+				"server's Install clients page, or the one your administrator gave you:"
+		}
+		msg := widget.NewLabel(text)
 		msg.Wrapping = fyne.TextWrapWord
 		fpLabel := widget.NewLabelWithStyle(strings.Join(groups, "\n"), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 		d := dialog.NewCustomConfirm("Trust this server?", "Trust", "Cancel",

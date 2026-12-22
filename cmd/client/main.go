@@ -136,11 +136,16 @@ type termPrompter struct {
 	in    *bufio.Reader
 }
 
-func (p *termPrompter) TrustCertificate(fp string) bool {
+func (p *termPrompter) TrustCertificate(fp string, changed bool) bool {
 	if p.trust {
 		return true
 	}
-	fmt.Printf("The server's certificate is not signed by a known authority.\nSHA-256 fingerprint: %s\nTrust it? [y/N] ", fp)
+	if changed {
+		fmt.Print("The server's certificate has changed since this computer last connected.\n")
+	} else {
+		fmt.Print("The server's certificate is not signed by a known authority.\n")
+	}
+	fmt.Printf("SHA-256 fingerprint: %s\nTrust it? [y/N] ", fp)
 	line, _ := p.in.ReadString('\n')
 	return strings.EqualFold(strings.TrimSpace(line), "y")
 }

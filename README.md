@@ -445,7 +445,10 @@ tools installed (not tested yet).
    server URL, the username and the token. For a self-signed certificate the
    client shows its fingerprint. Compare it with
    `openssl x509 -in ~/gocd-data/tls/server.crt -noout -fingerprint -sha256`
-   on the server before trusting it.
+   on the server before trusting it. If the server's certificate changes
+   later (for example after the server was reinstalled), the client stops
+   connecting: choose **Sign out**, then **Sign in…** again, and it asks you to
+   trust the new certificate.
 3. Choose a passphrase and store the recovery key that is shown. On every
    other computer, enter the same passphrase.
 4. Put files in the sync folder (on Windows: Go-CloudDrive in Explorer's

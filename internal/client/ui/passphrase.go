@@ -160,8 +160,8 @@ type windowPrompter struct {
 	text  string // why the passphrase is needed; a default if empty
 }
 
-func (p *windowPrompter) TrustCertificate(string) bool   { return false }
-func (p *windowPrompter) NewPassphrase() (string, error) { return "", errCancelled }
+func (p *windowPrompter) TrustCertificate(string, bool) bool { return false }
+func (p *windowPrompter) NewPassphrase() (string, error)     { return "", errCancelled }
 func (p *windowPrompter) ShowRecoveryKey(key string) {
 	fyne.Do(func() { p.a.showRecoveryKey(key, "") })
 }

@@ -60,12 +60,16 @@ func IsTransient(err error) bool {
 }
 
 // UntrustedCertError is returned when the server's certificate is not
-// trusted by the system and not pinned. Fingerprint is the hex SHA-256 of
-// the leaf certificate, for the user to confirm.
+// trusted by the system and not pinned, or (Changed) is not the pinned one,
+// for example after the server was reinstalled. Fingerprint is the hex
+// SHA-256 of the leaf certificate, for the user to confirm.
 type UntrustedCertError struct {
 	Fingerprint string
+	Changed     bool
 	Err         error
 }
+
+var errPinMismatch = errors.New("server certificate does not match the pinned certificate")
 
 func (e *UntrustedCertError) Error() string {
 	return "the server's certificate is not trusted: " + e.Err.Error()
@@ -102,7 +106,7 @@ func New(serverURL, pin string) (*Client, error) {
 		tlsCfg.InsecureSkipVerify = true // replaced by the pin check below
 		tlsCfg.VerifyConnection = func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 || Fingerprint(cs.PeerCertificates[0]) != c.pin {
-				return errors.New("server certificate does not match the pinned certificate")
+				return errPinMismatch
 			}
 			return nil
 		}
@@ -175,10 +179,11 @@ func (c *Client) send(req *http.Request) (*http.Response, error) {
 		var uae x509.UnknownAuthorityError
 		var hne x509.HostnameError
 		var cie x509.CertificateInvalidError
-		if errors.As(err, &uae) || errors.As(err, &hne) || errors.As(err, &cie) {
+		changed := errors.Is(err, errPinMismatch)
+		if changed || errors.As(err, &uae) || errors.As(err, &hne) || errors.As(err, &cie) {
 			fp, ferr := FetchFingerprint(c.base)
 			if ferr == nil {
-				return nil, &UntrustedCertError{Fingerprint: fp, Err: err}
+				return nil, &UntrustedCertError{Fingerprint: fp, Changed: changed, Err: err}
 			}
 		}
 		return nil, err

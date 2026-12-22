@@ -27,7 +27,7 @@ import (
 
 type autoPrompt struct{ pass string }
 
-func (p autoPrompt) TrustCertificate(string) bool          { return true }
+func (p autoPrompt) TrustCertificate(string, bool) bool    { return true }
 func (p autoPrompt) NewPassphrase() (string, error)        { return p.pass, nil }
 func (p autoPrompt) Passphrase(retry bool) (string, error) { return p.pass, nil }
 func (p autoPrompt) ShowRecoveryKey(key string)            { lastRecoveryKey = key }
