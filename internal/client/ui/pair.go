@@ -64,10 +64,10 @@ func (a *App) buildPair(w fyne.Window) {
 		if left <= 0 {
 			img.Image = nil
 			img.Refresh()
-			msg.SetText("The code has expired. Choose New code for another one.")
+			msg.SetText("The code has expired. Choose Generate New Code for another one.")
 			return
 		}
-		msg.SetText(fmt.Sprintf("The code works once, for %d:%02d more.", int(left.Minutes()), int(left.Seconds())%60))
+		msg.SetText(fmt.Sprintf("Code expires in %d:%02d", int(left.Minutes()), int(left.Seconds())%60))
 		time.AfterFunc(time.Second, func() { fyne.Do(func() { tick(g) }) })
 	}
 	get := func() {
@@ -96,8 +96,8 @@ func (a *App) buildPair(w fyne.Window) {
 			tick(gen)
 		})
 	}
-	newCode = widget.NewButton("New code", get)
+	newCode = widget.NewButton("Generate New Code", get)
 	w.SetContent(container.NewPadded(container.NewBorder(intro,
-		container.NewVBox(msg, container.NewHBox(newCode)), nil, nil, img)))
+		container.NewVBox(msg, container.NewHBox(container.NewThemeOverride(newCode, greyButton{}))), nil, nil, img)))
 	get()
 }

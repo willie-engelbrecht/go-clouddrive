@@ -215,7 +215,7 @@ test server, and a phone with the app installed.
    and scan it. *Expect:* the passphrase screen without a certificate
    question. Scan the same code again from another phone or after signing
    out. *Expect:* refused. Wait 5 minutes. *Expect:* the window says the code
-   expired; **New code** makes one that works.
+   expired; **Generate New Code** makes one that works.
 2. Sign out, then sign in by hand with a token. *Expect:* "Trust this server?"
    with the fingerprint the admin UI shows. A wrong passphrase is refused.
 3. Scroll through a folder with hundreds of files. *Expect:* it keeps loading,

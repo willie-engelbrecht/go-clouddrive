@@ -99,3 +99,17 @@ func variantIndex() int {
 	}
 	return 0
 }
+
+// greyButton is blueTheme with a dark grey button and white text, for a
+// button that must stand out without looking like the main action.
+type greyButton struct{ blueTheme }
+
+func (t greyButton) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
+	switch n {
+	case theme.ColorNameButton:
+		return color.NRGBA{0x55, 0x55, 0x55, 0xff}
+	case theme.ColorNameForeground:
+		return color.NRGBA{0xff, 0xff, 0xff, 0xff}
+	}
+	return t.blueTheme.Color(n, v)
+}
