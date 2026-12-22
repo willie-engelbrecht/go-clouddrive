@@ -292,8 +292,10 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 
 ![Admin dashboard: cloud backup, files, stored bytes, data in and out, latency](docs/screenshots/admin-dashboard.png)
 
-- **Dashboard** – cloud backup status (snapshots, last backup), files, stored bytes, total data in and out, latency,
-  and charts for bandwidth, latency, file count and transfers (1 h to 30 days).
+- **Dashboard** – cloud backup status (snapshots, last backup), files, stored bytes, data in and out, latency,
+  and charts for bandwidth, latency, file count and transfers (15 min to 30 days).
+  The time range also sets the tiles: data in and out (with uploads and downloads) for that
+  range, and the files and stored bytes now with their change in it.
   It updates in place every 2 seconds over server-sent events
   (`/admin/api/stream`). The server stores metrics every 15 seconds, so the
   charts gain a point every 15 seconds (the 1 hour view shows each one).

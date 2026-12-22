@@ -640,6 +640,59 @@ func TestPurgeMetrics(t *testing.T) {
 	}
 }
 
+// TestRangeTotals checks the dashboard tiles' numbers for a time range:
+// traffic within it, and the files and stored bytes at its start.
+func TestRangeTotals(t *testing.T) {
+	srv, _ := newTestServer(t)
+	ctx := context.Background()
+	st := srv.Store
+	u, _ := st.CreateUser(ctx, "ivy", "user", 0)
+	dev, err := st.CreateDevice(ctx, u.ID, "ivy-pc", "test", "127.0.0.1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Minute)
+	for i, age := range []time.Duration{2 * time.Hour, 10 * time.Minute} {
+		m := db.MinuteMetrics{TS: now.Add(-age), BytesIn: 100 * int64(i+1), BytesOut: 10, Uploads: 1, Downloads: 2,
+			FilesTotal: 5 + int64(i), StoredBytes: 500 + 100*int64(i)}
+		if err := st.InsertMetrics(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.InsertDeviceMetrics(ctx, []db.DeviceMinute{{DeviceID: dev, MinuteMetrics: m}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []int64{0, dev} {
+		for _, tc := range []struct {
+			since         time.Duration
+			in, up        int64
+			files, stored int64 // at the range start; -1: none
+		}{
+			{3 * time.Hour, 300, 2, 5, 500},
+			{time.Hour, 200, 1, 6, 600},
+			{time.Minute, 0, 0, -1, -1},
+		} {
+			rt, err := st.RangeTotals(ctx, d, time.Now().Add(-tc.since))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rt.BytesIn != tc.in || rt.Uploads != tc.up || rt.Downloads != 2*tc.up {
+				t.Errorf("device %d, since %v: traffic %+v", d, tc.since, rt)
+			}
+			if (rt.FilesThen == nil) != (tc.files < 0) || rt.FilesThen != nil && *rt.FilesThen != tc.files {
+				t.Errorf("device %d, since %v: files then %v, want %d", d, tc.since, rt.FilesThen, tc.files)
+			}
+			wantStored := tc.stored
+			if d != 0 {
+				wantStored = -1 // not tracked per device
+			}
+			if (rt.StoredThen == nil) != (wantStored < 0) || rt.StoredThen != nil && *rt.StoredThen != wantStored {
+				t.Errorf("device %d, since %v: stored then %v, want %d", d, tc.since, rt.StoredThen, wantStored)
+			}
+		}
+	}
+}
+
 func TestSweepOrphans(t *testing.T) {
 	srv, hs := newTestServer(t)
 	ctx := context.Background()

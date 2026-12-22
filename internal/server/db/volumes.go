@@ -339,6 +339,49 @@ func (s *Store) DeviceTotals(ctx context.Context, deviceID int64) (*Totals, erro
 	return t, err
 }
 
+// RangeTotals is the traffic since a time, of the whole server or of one
+// device (deviceID 0 means the whole server), with the files and stored bytes at the first metrics
+// interval at or after that time: nil without one. Stored bytes are not
+// tracked per device.
+type RangeTotals struct {
+	BytesIn, BytesOut     int64
+	Uploads, Downloads    int64
+	FilesThen, StoredThen *int64
+}
+
+func (s *Store) RangeTotals(ctx context.Context, deviceID int64, since time.Time) (*RangeTotals, error) {
+	t := &RangeTotals{}
+	var files, stored int64
+	var err error
+	if deviceID == 0 {
+		err = s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(bytes_in),0), COALESCE(SUM(bytes_out),0),
+			COALESCE(SUM(uploads),0), COALESCE(SUM(downloads),0) FROM metrics_minute WHERE ts>=?`, since.UTC()).
+			Scan(&t.BytesIn, &t.BytesOut, &t.Uploads, &t.Downloads)
+		if err == nil {
+			err = s.DB.QueryRowContext(ctx, `SELECT files_total, stored_bytes FROM metrics_minute
+				WHERE ts>=? ORDER BY ts LIMIT 1`, since.UTC()).Scan(&files, &stored)
+			t.FilesThen, t.StoredThen = &files, &stored
+		}
+	} else {
+		err = s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(bytes_in),0), COALESCE(SUM(bytes_out),0),
+			COALESCE(SUM(uploads),0), COALESCE(SUM(downloads),0) FROM device_metrics_minute WHERE device_id=? AND ts>=?`,
+			deviceID, since.UTC()).Scan(&t.BytesIn, &t.BytesOut, &t.Uploads, &t.Downloads)
+		if err == nil {
+			err = s.DB.QueryRowContext(ctx, `SELECT files_total FROM device_metrics_minute
+				WHERE device_id=? AND ts>=? ORDER BY ts LIMIT 1`, deviceID, since.UTC()).Scan(&files)
+			t.FilesThen = &files
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		t.FilesThen, t.StoredThen = nil, nil
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
 // DeviceLatency is a device's last measured latency, if it was seen in the last 5 minutes.
 func (s *Store) DeviceLatency(ctx context.Context, deviceID int64) *float64 {
 	var v sql.NullFloat64

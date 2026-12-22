@@ -9,6 +9,12 @@
     return (i === 0 ? n.toFixed(0) : n.toFixed(n < 10 ? 2 : 1)) + " " + u[i];
   };
   const fmtRate = (n) => fmtBytes(n) + "/s";
+  // A tile's change in the time range, such as "+12 in the last hour"; as change() in admin.go.
+  const change = (d, bytes, label) => {
+    if (d == null) return "";
+    if (d === 0) return "no change in the " + label;
+    return (d > 0 ? "+" : "−") + (bytes ? fmtBytes(Math.abs(d)) : Math.abs(d)) + " in the " + label;
+  };
   const fmtMs = (n) => (n == null ? "–" : n.toFixed(n < 10 ? 1 : 0) + " ms");
   // The device filter reloads the page with ?device=&range=; the range buttons keep the URL in step.
   const params = new URLSearchParams(location.search);
@@ -65,6 +71,8 @@
     const t = m.totals;
     document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t[el.dataset.t]));
     document.querySelectorAll("[data-b]").forEach((el) => (el.textContent = fmtBytes(t[el.dataset.b])));
+    document.querySelectorAll("[data-c]").forEach((el) => (el.textContent = change(t[el.dataset.c], "cb" in el.dataset, t.Range)));
+    document.querySelectorAll("[data-range]").forEach((el) => (el.textContent = t.Range));
     const live = m.live;
     document.getElementById("live-lat").textContent = fmtMs(live.latency_ms);
     document.getElementById("live-active").textContent = live.active_uploads + live.active_downloads;

@@ -61,6 +61,7 @@ var funcs = template.FuncMap{
 	"date":         func(t time.Time) string { return t.Local().Format("2006-01-02") },
 	"datetime":     func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") },
 	"ago":          ago,
+	"change":       change,
 	"online":       func(t sql.NullTime) bool { return t.Valid && time.Since(t.Time) < 2*time.Minute },
 	"pct": func(a, b int64) float64 {
 		if b <= 0 {
@@ -300,6 +301,26 @@ func HumanBytes(n int64) string {
 	return fmt.Sprintf("%.1f %cB", v, "KMGTPE"[exp])
 }
 
+// change describes a dashboard tile's change in a time range, such as
+// "+12 in the last hour"; "" when it is not known. dashboard.js has the same.
+func change(d *int64, bytes bool, rangeLabel string) string {
+	if d == nil {
+		return ""
+	}
+	if *d == 0 {
+		return "no change in the " + rangeLabel
+	}
+	sign, v := "+", *d
+	if v < 0 {
+		sign, v = "−", -v
+	}
+	n := strconv.FormatInt(v, 10)
+	if bytes {
+		n = HumanBytes(v)
+	}
+	return sign + n + " in the " + rangeLabel
+}
+
 func ago(t time.Time) string {
 	d := time.Since(t)
 	switch {
@@ -333,7 +354,7 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 	if dev == nil {
 		id = 0
 	}
-	t, err := a.totals(r.Context(), id)
+	t, err := a.tiles(r.Context(), r.URL.Query().Get("range"), id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -346,9 +367,40 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 	a.render(w, r, "dashboard", "Dashboard", map[string]any{"Totals": t, "Devices": devs, "Device": dev, "Backup": bt})
 }
 
-// totals returns the dashboard tiles of a device, or of the whole server
+// timeRange is a time range the dashboard can show.
+type timeRange struct {
+	span, bucket time.Duration
+	label        string
+}
+
+var ranges = map[string]timeRange{
+	"15m": {15 * time.Minute, metrics.Interval, "last 15 minutes"},
+	"1h":  {time.Hour, metrics.Interval, "last hour"},
+	"24h": {24 * time.Hour, 5 * time.Minute, "last 24 hours"},
+	"7d":  {7 * 24 * time.Hour, time.Hour, "last 7 days"},
+	"30d": {30 * 24 * time.Hour, 4 * time.Hour, "last 30 days"},
+}
+
+// rangeFor returns the time range of a key, 1 hour for an unknown key.
+func rangeFor(key string) timeRange {
+	if rg, ok := ranges[key]; ok {
+		return rg
+	}
+	return ranges["1h"]
+}
+
+// dashTiles is what the dashboard tiles show: the files and stored bytes now
+// with their change in the time range (nil when there are no metrics for
+// it), and the traffic in the range.
+type dashTiles struct {
+	*db.Totals
+	FilesChange, StoredChange *int64
+	Range                     string
+}
+
+// tiles returns the dashboard tiles of a device, or of the whole server
 // when dev is 0, including traffic not flushed to the database yet.
-func (a *Admin) totals(ctx context.Context, dev int64) (*db.Totals, error) {
+func (a *Admin) tiles(ctx context.Context, rangeKey string, dev int64) (*dashTiles, error) {
 	var t *db.Totals
 	var err error
 	if dev == 0 {
@@ -359,12 +411,26 @@ func (a *Admin) totals(ctx context.Context, dev int64) (*db.Totals, error) {
 	if err != nil {
 		return nil, err
 	}
+	rg := rangeFor(rangeKey)
+	rt, err := a.Store.RangeTotals(ctx, dev, time.Now().Add(-rg.span))
+	if err != nil {
+		return nil, err
+	}
 	live := a.Metrics.Live(dev)
-	t.BytesIn += live.BytesIn
-	t.BytesOut += live.BytesOut
-	t.Uploads += live.Uploads
-	t.Downloads += live.Downloads
-	return t, nil
+	t.BytesIn = rt.BytesIn + live.BytesIn
+	t.BytesOut = rt.BytesOut + live.BytesOut
+	t.Uploads = rt.Uploads + live.Uploads
+	t.Downloads = rt.Downloads + live.Downloads
+	out := &dashTiles{Totals: t, Range: rg.label}
+	if rt.FilesThen != nil {
+		d := t.Files - *rt.FilesThen
+		out.FilesChange = &d
+	}
+	if rt.StoredThen != nil {
+		d := t.StoredCipher - *rt.StoredThen
+		out.StoredChange = &d
+	}
+	return out, nil
 }
 
 // live returns the live counters with the latency to show.
@@ -392,17 +458,7 @@ type series struct {
 // series returns the chart data for a time range, bucketed so a chart never
 // has more than a few hundred points.
 func (a *Admin) series(ctx context.Context, rangeKey string, dev int64) (*series, error) {
-	ranges := map[string]struct{ span, bucket time.Duration }{
-		"15m": {15 * time.Minute, metrics.Interval},
-		"1h":  {time.Hour, metrics.Interval},
-		"24h": {24 * time.Hour, 5 * time.Minute},
-		"7d":  {7 * 24 * time.Hour, time.Hour},
-		"30d": {30 * 24 * time.Hour, 4 * time.Hour},
-	}
-	rg, ok := ranges[rangeKey]
-	if !ok {
-		rg = ranges["1h"]
-	}
+	rg := rangeFor(rangeKey)
 	end := time.Now().Truncate(rg.bucket).Add(rg.bucket)
 	start := end.Add(-rg.span)
 	var rows []db.MinuteMetrics
@@ -479,12 +535,12 @@ func (a *Admin) metricsStream(w http.ResponseWriter, r *http.Request) {
 	var sent time.Time // stored interval the last series included
 	for {
 		ev := struct {
-			Totals *db.Totals   `json:"totals"`
+			Totals *dashTiles   `json:"totals"`
 			Live   metrics.Live `json:"live"`
 			Series *series      `json:"series,omitempty"`
 		}{Live: a.live(ctx, dev)}
 		var err error
-		if ev.Totals, err = a.totals(ctx, dev); err != nil {
+		if ev.Totals, err = a.tiles(ctx, rangeKey, dev); err != nil {
 			return
 		}
 		// An interval's row is written just after it ends; allow 3 s.
