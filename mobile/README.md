@@ -26,9 +26,39 @@ flutter build apk --debug        # build/app/outputs/flutter-apk/app-debug.apk
 flutter install                  # or: adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-The build is signed with the debug key; release signing is not set up yet.
 `android/gradle.properties` turns off incremental Kotlin builds because they
 fail when the project and the pub cache are on different drives (Windows).
+
+### Release build
+
+A release build is smaller and faster, and is signed with your own key.
+Make the key once and keep it safe: Android installs an update only if it is
+signed with the same key.
+
+```sh
+keytool -genkeypair -keystore ~/clouddrive-release.jks -storetype PKCS12 \
+  -alias clouddrive -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Cloud Drive"
+```
+
+Then create `android/key.properties` (git ignores it):
+
+```properties
+storeFile=/home/you/clouddrive-release.jks
+storePassword=...
+keyAlias=clouddrive
+keyPassword=...
+```
+
+```sh
+flutter build apk --release      # build/app/outputs/flutter-apk/app-release.apk
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+Without `key.properties` the release build is signed with the debug key. A
+phone with the debug build must uninstall it before installing a release
+build (and the other way round), because the keys differ; it then needs
+signing in again. Release builds are shrunk by R8;
+`android/app/proguard-rules.pro` keeps what is created by reflection.
 
 `dart run flutter_launcher_icons` regenerates the launcher icons from
 `assets/icon.png` and `assets/icon_foreground.png`.
