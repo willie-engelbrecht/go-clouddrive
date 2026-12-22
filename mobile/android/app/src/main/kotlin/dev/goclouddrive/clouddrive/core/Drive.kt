@@ -92,6 +92,7 @@ class Drive private constructor(val ctx: Context) {
     fun status() = mapOf(
         "signedIn" to signedIn, "unlocked" to unlocked, "username" to settings.username,
         "serverUrl" to settings.serverUrl, "readOnly" to settings.readOnly, "appLock" to settings.appLock,
+        "version" to version.removePrefix("android-"),
         "uploads" to db.uploads().size,
     )
 

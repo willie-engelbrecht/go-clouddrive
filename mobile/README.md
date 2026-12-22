@@ -50,9 +50,13 @@ keyPassword=...
 ```
 
 ```sh
-flutter build apk --release      # build/app/outputs/flutter-apk/app-release.apk
+./build.sh                       # build/app/outputs/flutter-apk/app-release.apk
 adb install -r build/app/outputs/flutter-apk/app-release.apk
 ```
+
+`build.sh` versions the app like the desktop client, `dd-mm-yy.nn` (the date and
+the build of that day; Settings → About shows it), with the version code
+`yymmddnn`. Set `GOCD_VERSION` to build a given version.
 
 Without `key.properties` the release build is signed with the debug key. A
 phone with the debug build must uninstall it before installing a release

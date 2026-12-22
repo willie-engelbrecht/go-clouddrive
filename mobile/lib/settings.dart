@@ -195,6 +195,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: (v) => set('vaultLockMinutes', v!),
                 ),
               )),
+              const _Header('About'),
+              _Card(ListTile(title: const Text('Version'), subtitle: Text('${widget.status['version'] ?? ''}'))),
             ]),
     );
   }
