@@ -29,14 +29,16 @@ import (
 // new computer fetches them with curl before it has an account.
 
 // An installer's file name carries the build version:
-// go-clouddrive-dd-mm-yy.nn.exe and go-clouddrive-dd-mm-yy.nn.x86_64.rpm.
+// go-clouddrive-dd-mm-yy.nn.exe, go-clouddrive-dd-mm-yy.nn.x86_64.rpm and
+// go-clouddrive-dd-mm-yy.nn_amd64.deb.
 type clientFile struct{ Prefix, Suffix, Label string }
 
 var (
 	winFile = clientFile{"go-clouddrive-", ".exe", "Windows (64-bit)"}
 	rpmFile = clientFile{"go-clouddrive-", ".x86_64.rpm", "Fedora / RHEL (x86_64)"}
+	debFile = clientFile{"go-clouddrive-", "_amd64.deb", "Debian / Ubuntu (x86_64)"}
 
-	clientFiles = []clientFile{winFile, rpmFile}
+	clientFiles = []clientFile{winFile, rpmFile, debFile}
 )
 
 // current returns the newest installer of kind f in ClientsDir, or "" if there is none.
@@ -111,7 +113,8 @@ func (in Install) download(w http.ResponseWriter, r *http.Request) {
 }
 
 // clientUpdate tells clients which installer is current for their OS; 204
-// when there is none.
+// when there is none. On Linux it is the RPM: the update command runs
+// install.sh, which picks the RPM or the .deb of the same build.
 func (in Install) clientUpdate(w http.ResponseWriter, r *http.Request) {
 	f := winFile
 	if r.URL.Query().Get("os") == "linux" {
@@ -169,7 +172,8 @@ func (in Install) base(r *http.Request) string {
 	return in.requestBase(r)
 }
 
-// linuxCommand is the command that installs the client on Fedora / RHEL.
+// linuxCommand is the command that installs the client on Fedora / RHEL or
+// Debian / Ubuntu.
 func (in Install) linuxCommand(base string) string {
 	tls := in.curlTLS()
 	if tls != "" {
@@ -212,26 +216,40 @@ func (in Install) script(t *template.Template) http.HandlerFunc {
 		}
 		exe, _ := in.current(winFile)
 		rpm, _ := in.current(rpmFile)
-		t.Execute(w, map[string]string{"Base": base, "Server": server, "CurlTLS": in.curlTLS(), "Exe": exe, "RPM": rpm})
+		deb, _ := in.current(debFile)
+		t.Execute(w, map[string]string{"Base": base, "Server": server, "CurlTLS": in.curlTLS(), "Exe": exe, "RPM": rpm, "DEB": deb})
 	}
 }
 
 var installSh = template.Must(template.New("sh").Parse(`#!/bin/sh
-# Go-CloudDrive client installer for Fedora and other RPM-based Linux (x86_64).
+# Go-CloudDrive client installer for Linux (x86_64): the RPM with dnf on
+# Fedora / RHEL, the .deb with apt on Debian / Ubuntu.
 set -eu
 BASE='{{.Base}}'
 if [ "$(uname -m)" != x86_64 ]; then
   echo "Go-CloudDrive: only x86_64 is available, this computer is $(uname -m)" >&2
   exit 1
 fi
+if command -v dnf >/dev/null 2>&1; then
+  PKG='{{.RPM}}' INSTALL='dnf install -y'
+elif command -v apt-get >/dev/null 2>&1; then
+  PKG='{{.DEB}}' INSTALL='apt-get install -y'
+else
+  echo "Go-CloudDrive: this installer needs dnf (Fedora / RHEL) or apt (Debian / Ubuntu)" >&2
+  exit 1
+fi
+if [ -z "$PKG" ]; then
+  echo "Go-CloudDrive: the server has no installer for this Linux (${INSTALL%% *})" >&2
+  exit 1
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 echo "Downloading Go-CloudDrive from $BASE ..."
-curl -fsSL {{.CurlTLS}} -o "$tmp/{{.RPM}}" "$BASE/downloads/{{.RPM}}"
+curl -fsSL {{.CurlTLS}} -o "$tmp/$PKG" "$BASE/downloads/$PKG"
 chmod 755 "$tmp"
 SUDO=sudo
 [ "$(id -u)" -eq 0 ] && SUDO=
-$SUDO dnf install -y "$tmp/{{.RPM}}"
+$SUDO $INSTALL "$tmp/$PKG"
 echo
 # An update: stop the running client (it quits as from its tray menu, which
 # can take a few seconds) so that the new version can open its database.

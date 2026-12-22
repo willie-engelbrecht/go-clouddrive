@@ -23,6 +23,7 @@ func TestInstallEndpoints(t *testing.T) {
 	os.Chtimes(filepath.Join(dir, "go-clouddrive-17-12-26.03.exe"), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
 	os.WriteFile(filepath.Join(dir, "go-clouddrive-18-12-26.01.exe"), []byte("fake exe"), 0o644)
 	os.WriteFile(filepath.Join(dir, "go-clouddrive-18-12-26.01.x86_64.rpm"), []byte("fake rpm"), 0o644)
+	os.WriteFile(filepath.Join(dir, "go-clouddrive-18-12-26.01_amd64.deb"), []byte("fake deb"), 0o644)
 	os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("no"), 0o644)
 	in := Install{ClientsDir: dir, Pin: "AAAA+/BB="}
 	mux := http.NewServeMux()
@@ -41,7 +42,8 @@ func TestInstallEndpoints(t *testing.T) {
 	}
 	pin := "-k --pinnedpubkey sha256//AAAA+/BB="
 	if code, b := get("/install.sh"); code != 200 || !strings.Contains(b, "BASE='"+hs.URL+"'") ||
-		!strings.Contains(b, "curl -fsSL "+pin+` -o "$tmp/go-clouddrive-18-12-26.01.x86_64.rpm" "$BASE/downloads/go-clouddrive-18-12-26.01.x86_64.rpm"`) {
+		!strings.Contains(b, "PKG='go-clouddrive-18-12-26.01.x86_64.rpm'") || !strings.Contains(b, "PKG='go-clouddrive-18-12-26.01_amd64.deb'") ||
+		!strings.Contains(b, "curl -fsSL "+pin+` -o "$tmp/$PKG" "$BASE/downloads/$PKG"`) {
 		t.Errorf("install.sh: %d\n%s", code, b)
 	}
 	if code, b := get("/install.ps1"); code != 200 || !strings.Contains(b, "$base = '"+hs.URL+"'") ||
@@ -57,6 +59,9 @@ func TestInstallEndpoints(t *testing.T) {
 	}
 	if code, b := get("/downloads/go-clouddrive-18-12-26.01.x86_64.rpm"); code != 200 || b != "fake rpm" {
 		t.Errorf("download rpm: %d %q", code, b)
+	}
+	if code, b := get("/downloads/go-clouddrive-18-12-26.01_amd64.deb"); code != 200 || b != "fake deb" {
+		t.Errorf("download deb: %d %q", code, b)
 	}
 	// Older builds, old names, files that are not installers, path tricks: 404.
 	for _, p := range []string{"/downloads/go-clouddrive-17-12-26.03.exe", "/downloads/gocd.exe",
@@ -135,31 +140,45 @@ func TestClientUpdate(t *testing.T) {
 	}
 }
 
-// install.sh on an update: after dnf succeeds it stops the running client
-// (SIGTERM, then SIGKILL if it is still there) and only then starts the new
-// one, which could not open its database otherwise.
+// install.sh installs the RPM with dnf or the .deb with apt. On an update,
+// after that succeeds, it stops the running client (SIGTERM, then SIGKILL if
+// it is still there) and only then starts the new one, which could not open
+// its database otherwise.
 func TestInstallShRestartsClient(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")
 	}
 	var script strings.Builder
-	if err := installSh.Execute(&script, map[string]string{"Base": "https://x", "Server": "https://x", "CurlTLS": "", "RPM": "c.rpm"}); err != nil {
+	if err := installSh.Execute(&script, map[string]string{"Base": "https://x", "Server": "https://x", "CurlTLS": "", "RPM": "c.rpm", "DEB": "c.deb"}); err != nil {
 		t.Fatal(err)
 	}
-	run := func(t *testing.T, running, dnfFails bool) string {
+	// The script sees only the stubs and the few real tools it needs, so
+	// which of dnf and apt-get it finds is up to the test.
+	tools := map[string]string{}
+	for _, name := range []string{"mktemp", "rm", "chmod", "sleep"} {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			t.Skip("no " + name)
+		}
+		tools[name] = filepath.ToSlash(p)
+	}
+	run := func(t *testing.T, pm string, running, dnfFails bool) string {
 		dir := t.TempDir()
 		bin := filepath.Join(dir, "bin")
 		os.Mkdir(bin, 0o755)
 		stub := func(name, body string) {
 			os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
 		}
+		for name, p := range tools {
+			stub(name, `exec "`+p+`" "$@"`)
+		}
 		stub("uname", "echo x86_64")
 		stub("id", "echo 1000")
 		stub("sudo", `"$@"`)
 		stub("nohup", `"$@"`)
 		stub("curl", "true")
-		stub("dnf", `echo dnf >> "$LOG"; [ -z "$DNF_FAILS" ]`)
+		stub(pm, `echo "`+pm+` $*" >> "$LOG"; [ -z "$DNF_FAILS" ]`)
 		stub("pgrep", `[ -f "$RUNNING" ]`)
 		stub("pkill", `echo "pkill $1" >> "$LOG"; rm -f "$RUNNING"`)
 		stub("gocd", `echo "gocd $*" >> "$LOG"`)
@@ -168,7 +187,7 @@ func TestInstallShRestartsClient(t *testing.T) {
 			os.WriteFile(flag, nil, 0o644)
 		}
 		cmd := exec.Command(sh, "-c", script.String())
-		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		cmd.Env = append(os.Environ(), "PATH="+bin,
 			"LOG="+log, "RUNNING="+flag, "DISPLAY=:0")
 		if dnfFails {
 			cmd.Env = append(cmd.Env, "DNF_FAILS=1")
@@ -187,13 +206,22 @@ func TestInstallShRestartsClient(t *testing.T) {
 		b, _ := os.ReadFile(log)
 		return strings.ReplaceAll(string(b), "\r", "")
 	}
-	if got, want := run(t, true, false), "dnf\npkill -TERM\npkill -KILL\ngocd --server https://x\n"; got != want {
-		t.Errorf("update with a running client:\n%s\nwant\n%s", got, want)
+	tmpPkg := func(log, pm, pkg string) string { // the package path is in the temp dir
+		if i, j := strings.Index(log, pm+" install -y "), strings.Index(log, "/"+pkg+"\n"); i >= 0 && j > i {
+			return log[:i] + pm + " install -y " + pkg + log[j+len(pkg)+1:]
+		}
+		return log
 	}
-	if got, want := run(t, false, false), "dnf\ngocd --server https://x\n"; got != want {
-		t.Errorf("first install:\n%s\nwant\n%s", got, want)
-	}
-	if got, want := run(t, true, true), "dnf\n"; got != want {
-		t.Errorf("dnf fails: the running client must stay:\n%s\nwant\n%s", got, want)
+	for _, c := range []struct{ pm, pkg string }{{"dnf", "c.rpm"}, {"apt-get", "c.deb"}} {
+		inst := c.pm + " install -y " + c.pkg + "\n"
+		if got, want := tmpPkg(run(t, c.pm, true, false), c.pm, c.pkg), inst+"pkill -TERM\npkill -KILL\ngocd --server https://x\n"; got != want {
+			t.Errorf("%s: update with a running client:\n%s\nwant\n%s", c.pm, got, want)
+		}
+		if got, want := tmpPkg(run(t, c.pm, false, false), c.pm, c.pkg), inst+"gocd --server https://x\n"; got != want {
+			t.Errorf("%s: first install:\n%s\nwant\n%s", c.pm, got, want)
+		}
+		if got, want := tmpPkg(run(t, c.pm, true, true), c.pm, c.pkg), inst; got != want {
+			t.Errorf("%s fails: the running client must stay:\n%s\nwant\n%s", c.pm, got, want)
+		}
 	}
 }

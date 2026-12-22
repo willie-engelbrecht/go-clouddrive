@@ -14,7 +14,8 @@ RUN --mount=type=cache,id=gocd-buildno,target=/var/cache/gocd-buildno \
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X go-clouddrive/internal/shared/version.Version=$(cat /out/VERSION)" \
     -o /out/gocd-server ./cmd/server
 
-# Client installers served at /downloads/ (Windows exe and Fedora RPM).
+# Client installers served at /downloads/: the Windows exe and the Fedora RPM
+# here, the Debian / Ubuntu package in the next stage.
 # Built on Fedora so the RPM matches Fedora's libraries.
 FROM registry.fedoraproject.org/fedora:45 AS clients
 RUN dnf install -y --setopt=install_weak_deps=False golang gcc mingw64-gcc rpm-build \
@@ -29,6 +30,23 @@ COPY --from=build /out/VERSION /out/VERSION
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOCD_VERSION=$(cat /out/VERSION) bash deploy/build-clients.sh /out/clients
 
+# The Debian / Ubuntu package, built on Ubuntu 22.04 so that it runs on
+# Ubuntu 22.04+ and Debian 12+: the program needs at least the glibc it was
+# built with, and Fedora's is newer.
+FROM docker.io/library/ubuntu:22.04 AS deb
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates gcc libc6-dev pkg-config dpkg-dev libgl1-mesa-dev libx11-dev libxcursor-dev \
+      libxrandr-dev libxinerama-dev libxi-dev libxxf86vm-dev libxkbcommon-dev libwayland-dev && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH GOPROXY=https://proxy.golang.org,direct GOTOOLCHAIN=local
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/root/go/pkg/mod go mod download
+COPY . .
+COPY --from=build /out/VERSION /out/VERSION
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,id=gocd-deb-build,target=/root/.cache/go-build \
+    GOCD_VERSION=$(cat /out/VERSION) bash deploy/build-deb.sh /out/deb
+
 FROM docker.io/library/debian:latest
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates openssl \
@@ -38,6 +56,7 @@ RUN apt-get update \
  && mkdir -p /data && chown gocd:gocd /data
 COPY --from=build /out/gocd-server /usr/local/bin/gocd-server
 COPY --from=clients /out/clients /usr/share/gocd/clients
+COPY --from=deb /out/deb/ /usr/share/gocd/clients/
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/gocd-entrypoint
 ENV LISTEN_ADDR=:8443 \
     DEFAULT_VOLUME_PATH=/data \

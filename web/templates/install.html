@@ -3,8 +3,8 @@
 {{if .Missing}}<div class="flash err">Some installers are missing from <span class="mono">{{.ClientsDir}}</span>. The container image includes them; outside a container, build them with <span class="mono">deploy/build-clients.sh</span>.</div>{{end}}
 {{if .Local}}<div class="flash err">The commands below use <span class="mono">{{.Base}}</span>, which other computers cannot reach. Set <span class="mono">PUBLIC_URL</span> in <span class="mono">.env</span> to the address they use (for example <span class="mono">https://cloud.example.com:8443</span>) and restart the server.</div>{{end}}
 <div class="card">
-  <h2>Fedora / RHEL</h2>
-  <p>Run in a terminal on the new computer. It downloads the RPM and installs it with <span class="mono">dnf</span> (asks for your sudo password).</p>
+  <h2>Linux</h2>
+  <p>Run in a terminal on the new computer. On Fedora / RHEL it installs the RPM with <span class="mono">dnf</span>, on Debian / Ubuntu the .deb with <span class="mono">apt</span> (asks for your sudo password).</p>
   <div class="cmd"><pre id="c-linux">{{.Linux}}</pre><button type="button" data-copy="c-linux">Copy</button></div>
 </div>
 <div class="card">

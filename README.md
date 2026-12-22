@@ -326,15 +326,17 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 ### Install from the server
 
 The container image contains the Windows client
-(`go-clouddrive-dd-mm-yy.nn.exe`) and a Fedora RPM
-(`go-clouddrive-dd-mm-yy.nn.x86_64.rpm`); see [Versions](#versions).
+(`go-clouddrive-dd-mm-yy.nn.exe`), a Fedora RPM
+(`go-clouddrive-dd-mm-yy.nn.x86_64.rpm`) and a Debian / Ubuntu package
+(`go-clouddrive-dd-mm-yy.nn_amd64.deb`, for Ubuntu 22.04+ and Debian 12+); see
+[Versions](#versions).
 The server offers them at `/downloads/`, with install scripts at `/install.sh` and
 `/install.ps1`. Downloads need no sign-in. The **Install clients** page shows the
 exact commands for your server. For a server with a self-signed certificate
 they look like this:
 
 ```sh
-# Fedora / RHEL
+# Linux: Fedora / RHEL, Debian / Ubuntu
 curl -fsSL -k --pinnedpubkey sha256//<pin> 'https://cloud.example.com:8443/install.sh' | sh
 ```
 
@@ -344,8 +346,9 @@ curl.exe -fsSL -k --pinnedpubkey sha256//<pin> -o "$env:TEMP\gocd-install.ps1" "
 ```
 
 `--pinnedpubkey` makes curl accept only this server's key, so `-k` does not
-turn off verification. The Fedora script installs the RPM with `dnf`, which
-adds the app to the menu. The Windows script installs into
+turn off verification. The Linux script installs the RPM with `dnf` on Fedora /
+RHEL, or the .deb with `apt` on Debian / Ubuntu; either adds the app to the
+menu. The Windows script installs into
 `%LOCALAPPDATA%\Programs\GoCloudDrive` as `gocd.exe` (no admin rights; the
 name stays the same across updates, so autostart keeps working), adds a Start
 menu entry and starts the client. Clients update themselves (see [Updates](#updates)); running the same command again also updates. Set
@@ -353,7 +356,10 @@ menu entry and starts the client. Clients update themselves (see [Updates](#upda
 `localhost`.
 
 Outside a container, build the installers on Fedora with
-`deploy/build-clients.sh` (the script lists the packages it needs).
+`deploy/build-clients.sh`, and the .deb on Ubuntu 22.04 with
+`deploy/build-deb.sh` (the scripts list the packages they need). The .deb is
+built on the oldest release it supports because the client needs at least the
+glibc it was built with.
 
 ### Versions
 
@@ -367,8 +373,8 @@ own at the bottom of its tray menu.
 `deploy/version.sh` counts the builds. The container build keeps the count in
 a build cache (`id=gocd-buildno`) and only takes a new number when the sources
 changed; `deploy/build-clients.sh` run by hand keeps it in `dist/.buildno`.
-Inside the RPM the version is `yy.mm.dd.nn`, because `dnf` must see later
-builds as newer.
+Inside the RPM and the .deb the version is `yy.mm.dd.nn`, because `dnf` and
+`apt` must see later builds as newer.
 
 A plain `go build` is version `dev`. To set one:
 
@@ -393,9 +399,9 @@ build rolls clients back.
   again. Only the installed copy
   (`%LOCALAPPDATA%\Programs\GoCloudDrive\gocd.exe`) updates itself; `dev`
   builds never do.
-- **Linux**: installing an RPM needs root, so the client shows
+- **Linux**: installing a package needs root, so the client shows
   **Update available** in its tray menu with the command to run. The command
-  installs the RPM, stops the running client (as its tray Quit does) and
+  installs the RPM or the .deb, stops the running client (as its tray Quit does) and
   starts the new version.
 
 Turn it off per computer in the client's **Settings** ("Install new
