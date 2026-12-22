@@ -130,6 +130,8 @@ The **Backups** page of the admin UI has two kinds:
 - **Database backups on this server**: the database only, on the server's own
   disk. A quick way back after a mistake, but no help if the disk is lost.
 
+<img src="docs/screenshots/admin-backups.png" width="720" alt="Backups page: cloud backup settings and database backups on this server">
+
 #### Cloud backup (Backblaze B2 or other S3 storage)
 
 [Backblaze B2](https://www.backblaze.com/cloud-storage) stores the first 10 GB
@@ -283,6 +285,8 @@ bin/gocd-server -env .env
 
 Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 
+![Admin dashboard: cloud backup, files, stored bytes, data in and out, latency](docs/screenshots/admin-dashboard.png)
+
 - **Dashboard** – cloud backup status (snapshots, last backup), files, stored bytes, total data in and out, latency,
   and charts for bandwidth, latency, file count and transfers (1 h to 30 days).
   It updates in place every 2 seconds over server-sent events
@@ -300,6 +304,12 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
   [**Backups**](#backups) and **Transfers** (searchable by file name).
 - **Install clients** – copy-and-paste commands that download and install the
   client on a new computer (see below).
+
+![Users page: create a user; role, status, files, usage, devices and encryption per user](docs/screenshots/admin-users.png)
+
+![Devices page: each signed-in computer and phone with its client version and latency](docs/screenshots/admin-devices.png)
+
+![Transfers page: every upload and download with device, path, size, duration and speed](docs/screenshots/admin-transfers.png)
 
 ## Client
 
@@ -429,6 +439,8 @@ tools installed (not tested yet).
 4. Put files in the sync folder (on Windows: Go-CloudDrive in Explorer's
    navigation pane).
 
+![Sign in window: server, username, token and sync folder](docs/screenshots/desktop-sign-in.png)
+
 The tray icon shows the state: synced, syncing, paused, offline or error.
 The menu has Start, Stop, Pause/Resume, Sync now, **Transfer history**
 (each upload and download with size, speed and time), **Performance** (speed,
@@ -436,6 +448,12 @@ latency and total charts), **Shared folders**, **Vaults**, **Restore files**,
 **Settings** (folder, synced folders, parallel transfers, speed limits, vault
 locking, start at sign-in, passphrase, recovery key) and Sign in/Sign out. Signing out keeps your local
 files.
+
+![Transfer history window](docs/screenshots/desktop-history.png)
+
+![Performance window: speed, totals and latency charts](docs/screenshots/desktop-performance.png)
+
+![Settings window](docs/screenshots/desktop-settings.png)
 
 On Windows the sync folder is registered with the Cloud Files API (the
 mechanism OneDrive and Dropbox use; no admin rights needed). Explorer then
@@ -538,6 +556,8 @@ A vault is a folder with its own password. Tray menu → **Vaults…** creates o
 While it is locked its files are not on your computer: they exist only
 encrypted on the server. Unlocking downloads them to `Vaults/<name>` in the sync
 folder, where they sync like any other files.
+
+![Vaults window: a locked vault and an unlocked vault shared with you](docs/screenshots/desktop-vaults.png)
 
 - **Unlock** with the password or your recovery key, in the **Vaults** window.
   On Windows you can also double-click the shortcut `Vaults\<name> (locked)`,
@@ -662,6 +682,8 @@ you then type on the phone. Without a computer at hand, enter the server, user
 name and a token from the admin UI and choose **Sign in**; the app shows the
 certificate fingerprint to confirm.
 
+<img src="docs/screenshots/android-signin.png" width="240" alt="Sign in to Cloud Drive: Scan QR code, or enter the server, user name and token">
+
 ### Use
 
 - **Home** shows your files in a grid with previews; **Starred** the files you
@@ -675,6 +697,14 @@ certificate fingerprint to confirm.
   file picker (Cloud Drive appears next to Downloads).
 - Tap a locked vault to unlock it with its password or the recovery key. Vaults
   lock again a few minutes after you leave the app (see Settings).
+
+| Files with previews | Hold a file | **+** button |
+|:-:|:-:|:-:|
+| <img src="docs/screenshots/android-photos.png" width="240" alt="Photos folder in a grid with previews"> | <img src="docs/screenshots/android-actions.png" width="240" alt="File actions: Open, Add star, Make available offline, Send a copy, Rename, Delete"> | <img src="docs/screenshots/android-add.png" width="240" alt="Upload files, New folder, Camera"> |
+
+| Shared folders and vaults | An unlocked vault | Settings |
+|:-:|:-:|:-:|
+| <img src="docs/screenshots/android-shared.png" width="240" alt="Shared tab: a locked vault and a shared folder"> | <img src="docs/screenshots/android-vault.png" width="240" alt="Files in an unlocked vault"> | <img src="docs/screenshots/android-settings.png" width="240" alt="Settings: server, sign out, network and battery, vaults"> |
 
 Files are decrypted only on the phone. Offline copies stay encrypted on disk
 and are decrypted when you open them; decrypted files are deleted when vaults
