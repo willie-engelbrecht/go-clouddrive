@@ -35,7 +35,11 @@ class Drive private constructor(val ctx: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     /** Events for the UI: "changed" (file lists), "account", "vaults", "uploads". */
-    @Volatile var listener: ((String) -> Unit)? = null
+    /** One per screen: sharing into the app opens a second MainActivity, and each must keep getting events. */
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<(String) -> Unit>()
+
+    fun addListener(l: (String) -> Unit) = listeners.add(l)
+    fun removeListener(l: (String) -> Unit) = listeners.remove(l)
 
     companion object {
         private const val TAG = "CloudDrive"
@@ -71,7 +75,7 @@ class Drive private constructor(val ctx: Context) {
 
     fun emit(event: String) {
         if (event != "uploads") DriveProvider.notifyChanged(this)
-        main.post { listener?.invoke(event) }
+        main.post { for (l in listeners) l(event) }
     }
 
     @Volatile private var apiCache: Api? = null
@@ -87,7 +91,7 @@ class Drive private constructor(val ctx: Context) {
 
     fun status() = mapOf(
         "signedIn" to signedIn, "unlocked" to unlocked, "username" to settings.username,
-        "serverUrl" to settings.serverUrl, "readOnly" to settings.readOnly,
+        "serverUrl" to settings.serverUrl, "readOnly" to settings.readOnly, "appLock" to settings.appLock,
         "uploads" to db.uploads().size,
     )
 

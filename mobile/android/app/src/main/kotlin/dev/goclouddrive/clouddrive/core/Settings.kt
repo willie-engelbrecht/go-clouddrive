@@ -36,11 +36,16 @@ class Settings(ctx: Context) {
         get() = p.getInt("vault_lock_minutes", 5)
         set(v) = p.edit().putInt("vault_lock_minutes", v).apply()
 
+    /** Opening the app needs a fingerprint, face or the screen lock. */
+    var appLock: Boolean
+        get() = p.getBoolean("app_lock", false)
+        set(v) = p.edit().putBoolean("app_lock", v).apply()
+
     fun clearAccount() = p.edit().remove("username").remove("read_only").apply()
 
     fun toMap() = mapOf(
         "serverUrl" to serverUrl, "username" to username, "pin" to pin,
         "previewsWifiOnly" to previewsWifiOnly, "offlineWifiOnly" to offlineWifiOnly,
-        "refreshHours" to refreshHours, "vaultLockMinutes" to vaultLockMinutes,
+        "refreshHours" to refreshHours, "vaultLockMinutes" to vaultLockMinutes, "appLock" to appLock,
     )
 }

@@ -697,6 +697,10 @@ certificate fingerprint to confirm.
   file picker (Cloud Drive appears next to Downloads).
 - Tap a locked vault to unlock it with its password or the recovery key. Vaults
   lock again a few minutes after you leave the app (see Settings).
+- **App lock** (Settings, off by default): opening the app then needs your
+  fingerprint or face, or the phone's screen lock; also when you come back to
+  it after more than a minute. The system's file picker still lists Cloud Drive
+  while the app is locked.
 
 | Files with previews | Hold a file | **+** button |
 |:-:|:-:|:-:|

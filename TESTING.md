@@ -238,6 +238,12 @@ test server, and a phone with the app installed.
    sides follow (the phone while it is open, or after pull-to-refresh).
 10. Leave the app in the background. *Expect:* `adb shell dumpsys jobscheduler`
     shows only the periodic refresh, with its battery and network conditions.
+11. Share a file from another app to Cloud Drive and cancel, then sign out in
+    Settings. *Expect:* the sign-in screen at once (it used to stay on the files).
+12. Turn on **App lock** in Settings. *Expect:* a fingerprint, face or screen
+    lock prompt first; cancelling leaves it off. Close the app and open it.
+    *Expect:* "Cloud Drive is locked" until you pass the prompt. Leave it for
+    under a minute and come back: no prompt; for over a minute: the prompt.
 
 ### Upgrading
 

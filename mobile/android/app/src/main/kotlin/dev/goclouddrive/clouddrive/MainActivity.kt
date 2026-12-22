@@ -16,7 +16,7 @@ import dev.goclouddrive.clouddrive.core.DriveProvider
 import dev.goclouddrive.clouddrive.core.UntrustedCertException
 import dev.goclouddrive.clouddrive.core.Api
 import dev.goclouddrive.clouddrive.core.Workers
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -32,11 +32,12 @@ import java.util.concurrent.Executors
  * an event channel for "something changed". Calls run on background
  * threads. Also receives files shared from other apps.
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val drive by lazy { Drive.get(this) }
     private val pool = Executors.newFixedThreadPool(3)
     private val thumbPool = Executors.newFixedThreadPool(2)
     private var events: EventChannel.EventSink? = null
+    private var listener: ((String) -> Unit)? = null
     /** Files shared to Cloud Drive, copied in as they arrive (the sender's permission may not last): file, name. */
     @Volatile private var shared: List<Pair<File, String>> = emptyList()
     private var pickTarget: Pair<Long, String>? = null
@@ -89,6 +90,12 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onDestroy() {
+        listener?.let { drive.removeListener(it) }
+        listener = null
+        super.onDestroy()
+    }
+
     override fun onStart() {
         super.onStart()
         drive.onForeground()
@@ -105,13 +112,15 @@ class MainActivity : FlutterActivity() {
         EventChannel(m, "gocd/events").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
                 events = sink
-                drive.listener = { sink.success(it) }
+                listener?.let { drive.removeListener(it) }
+                listener = { e: String -> sink.success(e) }.also { drive.addListener(it) }
                 if (shared.isNotEmpty()) sink.success("share")
             }
 
             override fun onCancel(arguments: Any?) {
                 events = null
-                drive.listener = null
+                listener?.let { drive.removeListener(it) }
+                listener = null
             }
         })
         MethodChannel(m, "gocd/drive").setMethodCallHandler { call, result -> handle(call, result) }
@@ -145,6 +154,7 @@ class MainActivity : FlutterActivity() {
                     "offlineWifiOnly" -> d.settings.offlineWifiOnly = b("value")
                     "refreshHours" -> d.settings.refreshHours = i("value")
                     "vaultLockMinutes" -> d.settings.vaultLockMinutes = i("value")
+                    "appLock" -> d.settings.appLock = b("value")
                 }
                 Workers.schedule(this)
                 result.success(null)

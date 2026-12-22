@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 
 import 'drive.dart';
 import 'home.dart';
+import 'lock.dart';
 
 /// The menu at the top left.
 class AppDrawer extends StatelessWidget {
@@ -96,6 +98,18 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     Drive.settings().then((v) => setState(() => s = v));
+    LocalAuthentication().isDeviceSupported().then((v) {
+      if (mounted) setState(() => canLock = v);
+    });
+  }
+
+  /// Whether the phone can check who is there: a fingerprint, face or screen lock is set up.
+  bool canLock = false;
+
+  /// Turning the lock on asks for a scan first, so it is known to work.
+  Future<void> setAppLock(bool on) async {
+    if (on && !await authenticate('Confirm to turn on the app lock')) return;
+    await set('appLock', on);
   }
 
   Future<void> set(String key, Object value) async {
@@ -111,13 +125,13 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: AppBar(title: const Text('Settings')),
       body: s == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(children: [
+          : ListView(padding: const EdgeInsets.only(bottom: 16), children: [
               const _Header('Server'),
-              ListTile(title: const Text('Server'), subtitle: Text(s['serverUrl'] as String)),
-              ListTile(title: const Text('Signed in as'), subtitle: Text(s['username'] as String)),
+              _Card(ListTile(title: const Text('Server'), subtitle: Text(s['serverUrl'] as String))),
+              _Card(ListTile(title: const Text('Signed in as'), subtitle: Text(s['username'] as String))),
               if ((s['pin'] as String).isNotEmpty)
-                ListTile(title: const Text('Trusted certificate'), subtitle: Text(s['pin'] as String, style: const TextStyle(fontSize: 11))),
-              ListTile(
+                _Card(ListTile(title: const Text('Trusted certificate'), subtitle: Text(s['pin'] as String, style: const TextStyle(fontSize: 11)))),
+              _Card(ListTile(
                 leading: const Icon(Icons.logout),
                 title: const Text('Sign out'),
                 subtitle: const Text('To use another server or account, sign out, then sign in by QR code or by hand.'),
@@ -137,42 +151,66 @@ class _SettingsPageState extends State<SettingsPage> {
                   await Drive.signOut();
                   if (context.mounted) Navigator.popUntil(context, (r) => r.isFirst);
                 },
-              ),
+              )),
+              const _Header('App lock'),
+              _Card(SwitchListTile(
+                title: const Text('Unlock with fingerprint or face'),
+                subtitle: Text(canLock
+                    ? 'When the app opens, and when you come back to it after more than a minute. The screen lock (PIN or pattern) works too.'
+                    : 'Set up a fingerprint, face unlock or a screen lock in the phone\'s settings first.'),
+                value: s['appLock'] as bool,
+                onChanged: canLock || s['appLock'] as bool ? setAppLock : null,
+              )),
               const _Header('Network and battery'),
-              SwitchListTile(
+              _Card(SwitchListTile(
                 title: const Text('Previews on Wi-Fi only'),
                 subtitle: const Text('A preview needs the file to be downloaded once.'),
                 value: s['previewsWifiOnly'] as bool,
                 onChanged: (v) => set('previewsWifiOnly', v),
-              ),
-              SwitchListTile(
+              )),
+              _Card(SwitchListTile(
                 title: const Text('Update offline files on Wi-Fi only'),
                 value: s['offlineWifiOnly'] as bool,
                 onChanged: (v) => set('offlineWifiOnly', v),
-              ),
-              ListTile(
+              )),
+              _Card(ListTile(
                 title: const Text('Update offline files every'),
                 trailing: DropdownButton<int>(
                   value: s['refreshHours'] as int,
+                  underline: const SizedBox(),
                   items: [for (final h in [1, 3, 6, 12, 24]) DropdownMenuItem(value: h, child: Text('$h hour${h == 1 ? '' : 's'}'))],
                   onChanged: (v) => set('refreshHours', v!),
                 ),
-              ),
+              )),
               const _Header('Vaults'),
-              ListTile(
+              _Card(ListTile(
                 title: const Text('Lock vaults after leaving the app'),
                 trailing: DropdownButton<int>(
                   value: s['vaultLockMinutes'] as int,
+                  underline: const SizedBox(),
                   items: [
                     for (final m in [1, 5, 15, 60]) DropdownMenuItem(value: m, child: Text('$m min')),
                     const DropdownMenuItem(value: 0, child: Text('When it closes')),
                   ],
                   onChanged: (v) => set('vaultLockMinutes', v!),
                 ),
-              ),
+              )),
             ]),
     );
   }
+}
+
+/// One setting with its description, set apart from the next.
+class _Card extends StatelessWidget {
+  final Widget child;
+  const _Card(this.child);
+
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      );
 }
 
 class _Header extends StatelessWidget {
