@@ -151,7 +151,7 @@ For another provider choose **Other S3-compatible storage**. The key must be
 allowed to list, read, write and delete objects, including old versions.
 
 **When.** *Daily, at a set time* (server time; set `TZ` in `.env`, for example
-`TZ=Africa/Johannesburg`, for local time), *Continuously* (a minute after the
+`TZ=Europe/London`, for local time), *Continuously* (a minute after the
 last change, and at most 5 minutes after the first, in the background: clients
 never wait for it), or only with **Back up now**. A failed backup is tried
 again after 15 minutes; the page shows the reason.
