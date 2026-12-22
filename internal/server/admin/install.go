@@ -233,8 +233,26 @@ SUDO=sudo
 [ "$(id -u)" -eq 0 ] && SUDO=
 $SUDO dnf install -y "$tmp/{{.RPM}}"
 echo
+# An update: stop the running client (it quits as from its tray menu, which
+# can take a few seconds) so that the new version can open its database.
+running=
+if [ "$(id -u)" -ne 0 ] && pgrep -x -u "$(id -u)" gocd >/dev/null 2>&1; then
+  running=1
+  echo "Stopping the running Go-CloudDrive ..."
+  pkill -TERM -x -u "$(id -u)" gocd || true
+  i=0
+  while pgrep -x -u "$(id -u)" gocd >/dev/null 2>&1 && [ $i -lt 30 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  pkill -KILL -x -u "$(id -u)" gocd 2>/dev/null || true
+fi
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   nohup gocd --server '{{.Server}}' >/dev/null 2>&1 &
+  if [ -n "$running" ]; then
+    echo "Go-CloudDrive is updated and starting again."
+    exit 0
+  fi
   echo "Go-CloudDrive is installed and starting. Sign in from its tray icon"
 else
   echo "Go-CloudDrive is installed. Start it from the applications menu (or run: gocd &) and sign in"

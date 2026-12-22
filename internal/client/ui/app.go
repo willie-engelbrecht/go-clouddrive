@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -121,6 +123,11 @@ func Run(cfgDir string, log *slog.Logger, show string, vault int64) error {
 			a.showSettings()
 		}
 	})
+	// SIGTERM quits like the tray's Quit: the Linux install script stops the
+	// running version so before it starts the new one.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM)
+	go func() { <-sig; fyne.Do(fa.Quit) }()
 	fa.Run()
 
 	a.quitting(c)

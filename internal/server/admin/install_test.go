@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -131,5 +132,68 @@ func TestClientUpdate(t *testing.T) {
 		if code, _ := get(c.base, c.goos); code != 204 {
 			t.Errorf("%s on %s: status %d, want 204", c.goos, c.base, code)
 		}
+	}
+}
+
+// install.sh on an update: after dnf succeeds it stops the running client
+// (SIGTERM, then SIGKILL if it is still there) and only then starts the new
+// one, which could not open its database otherwise.
+func TestInstallShRestartsClient(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	var script strings.Builder
+	if err := installSh.Execute(&script, map[string]string{"Base": "https://x", "Server": "https://x", "CurlTLS": "", "RPM": "c.rpm"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(t *testing.T, running, dnfFails bool) string {
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "bin")
+		os.Mkdir(bin, 0o755)
+		stub := func(name, body string) {
+			os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+		}
+		stub("uname", "echo x86_64")
+		stub("id", "echo 1000")
+		stub("sudo", `"$@"`)
+		stub("nohup", `"$@"`)
+		stub("curl", "true")
+		stub("dnf", `echo dnf >> "$LOG"; [ -z "$DNF_FAILS" ]`)
+		stub("pgrep", `[ -f "$RUNNING" ]`)
+		stub("pkill", `echo "pkill $1" >> "$LOG"; rm -f "$RUNNING"`)
+		stub("gocd", `echo "gocd $*" >> "$LOG"`)
+		log, flag := filepath.Join(dir, "log"), filepath.Join(dir, "running")
+		if running {
+			os.WriteFile(flag, nil, 0o644)
+		}
+		cmd := exec.Command(sh, "-c", script.String())
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"LOG="+log, "RUNNING="+flag, "DISPLAY=:0")
+		if dnfFails {
+			cmd.Env = append(cmd.Env, "DNF_FAILS=1")
+		}
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != dnfFails {
+			t.Fatalf("script: %v\n%s", err, out)
+		}
+		// gocd starts in the background.
+		for i := 0; i < 50 && !dnfFails; i++ {
+			if b, _ := os.ReadFile(log); strings.Contains(string(b), "gocd") {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		b, _ := os.ReadFile(log)
+		return strings.ReplaceAll(string(b), "\r", "")
+	}
+	if got, want := run(t, true, false), "dnf\npkill -TERM\npkill -KILL\ngocd --server https://x\n"; got != want {
+		t.Errorf("update with a running client:\n%s\nwant\n%s", got, want)
+	}
+	if got, want := run(t, false, false), "dnf\ngocd --server https://x\n"; got != want {
+		t.Errorf("first install:\n%s\nwant\n%s", got, want)
+	}
+	if got, want := run(t, true, true), "dnf\n"; got != want {
+		t.Errorf("dnf fails: the running client must stay:\n%s\nwant\n%s", got, want)
 	}
 }

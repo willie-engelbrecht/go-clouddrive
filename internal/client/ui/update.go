@@ -105,7 +105,7 @@ func (a *App) showUpdate(u *proto.ClientUpdate) {
 		cmd.MultiLine = true
 		msg := widget.NewLabel("Version " + u.Version + " is available (this is " + version.Version + "). " +
 			"Run this command in a terminal to install it; it asks for your sudo password. " +
-			"Then quit Go-CloudDrive from its tray icon and start it again.")
+			"It then restarts Go-CloudDrive.")
 		msg.Wrapping = fyne.TextWrapWord
 		copyBtn := widget.NewButton("Copy command", func() { a.fyne.Clipboard().SetContent(u.Command) })
 		copyBtn.Importance = widget.HighImportance

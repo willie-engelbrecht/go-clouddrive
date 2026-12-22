@@ -384,7 +384,9 @@ build rolls clients back.
   (`%LOCALAPPDATA%\Programs\GoCloudDrive\gocd.exe`) updates itself; `dev`
   builds never do.
 - **Linux**: installing an RPM needs root, so the client shows
-  **Update available** in its tray menu with the command to run.
+  **Update available** in its tray menu with the command to run. The command
+  installs the RPM, stops the running client (as its tray Quit does) and
+  starts the new version.
 
 Turn it off per computer in the client's **Settings** ("Install new
 versions automatically" / "Tell me when a new version is available").
