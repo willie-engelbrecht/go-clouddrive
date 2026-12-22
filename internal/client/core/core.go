@@ -6,6 +6,8 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -189,7 +191,7 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 
 	host, _ := os.Hostname()
 	resp, err := api.Login(ctx, proto.LoginRequest{Username: strings.TrimSpace(username), Token: strings.TrimSpace(token),
-		DeviceName: host, OS: config.OSName()})
+		DeviceName: host, OS: config.OSName(), DeviceKey: deviceKey(platform.MachineID(), c.Cfg.Dir(), strings.TrimSpace(username))})
 	if err != nil {
 		if apiclient.StatusOf(err) == http.StatusUnauthorized {
 			return errors.New("wrong username or token")
@@ -224,6 +226,21 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 	c.saveSpaces(resp.Spaces)
 	c.Log.Info("signed in", "server", serverURL, "user", username, "device", resp.DeviceID)
 	return nil
+}
+
+// deviceKey lets the server know this install when it signs in again (see
+// proto.LoginRequest): a hash of the computer's ID, the config folder (two
+// installs on one computer, such as two Windows users, are two devices) and
+// the user. "" when the computer has no ID.
+func deviceKey(machineID, cfgDir, username string) string {
+	if machineID == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(cfgDir); err == nil {
+		cfgDir = abs
+	}
+	h := sha256.Sum256([]byte("gocd-device-v1\x00" + machineID + "\x00" + cfgDir + "\x00" + username))
+	return hex.EncodeToString(h[:])
 }
 
 // Logout signs this device out. Local files are kept, except in vaults.

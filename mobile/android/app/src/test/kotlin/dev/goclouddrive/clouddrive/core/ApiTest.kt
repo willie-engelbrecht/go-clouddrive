@@ -2,6 +2,7 @@ package dev.goclouddrive.clouddrive.core
 
 import okhttp3.Request
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.IOException
@@ -22,5 +23,15 @@ class ApiTest {
         // Errors after connecting keep their own message.
         assertNull(Api.unreachable(r, SocketTimeoutException("timeout")))
         assertNull(Api.unreachable(r, IOException("unexpected end of stream")))
+    }
+
+    @Test
+    fun deviceKeyIsStablePerPhoneAndUser() {
+        val k = Api.deviceKey("a1b2c3", "alice")
+        assertEquals(64, k.length)
+        assertEquals(k, Api.deviceKey("a1b2c3", "alice"))
+        assertNotEquals(k, Api.deviceKey("a1b2c3", "bob"))
+        assertNotEquals(k, Api.deviceKey("ffff", "alice"))
+        assertEquals("", Api.deviceKey("", "alice"))
     }
 }

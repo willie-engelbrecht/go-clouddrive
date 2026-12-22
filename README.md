@@ -307,6 +307,9 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 - **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
 - **Devices** (with the client version each one runs), **Volumes**,
   [**Backups**](#backups) and **Transfers** (searchable by file name).
+  A computer or phone that signs in again, also after a reinstall, keeps its
+  entry in Devices (the client sends a hash of the computer's or phone's ID);
+  signing out removes it from the list.
 - **Install clients** – copy-and-paste commands that download and install the
   client on a new computer (see below).
 

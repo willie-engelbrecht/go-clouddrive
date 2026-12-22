@@ -40,6 +40,10 @@ type LoginRequest struct {
 	PairingCode string `json:"pairing_code,omitempty"`
 	DeviceName  string `json:"device_name"`
 	OS          string `json:"os"`
+	// DeviceKey (hex SHA-256 of a stable ID of the device, the install and
+	// the user) lets the server know a device that signs in again: it keeps
+	// its row in the device list instead of getting a new one. Empty: always new.
+	DeviceKey string `json:"device_key,omitempty"`
 }
 
 // Pairing is a one-time sign-in code (POST /api/v1/pairing).

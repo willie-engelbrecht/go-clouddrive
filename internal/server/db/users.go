@@ -340,6 +340,39 @@ func (s *Store) CreateDevice(ctx context.Context, userID int64, name, os, ip, ve
 	return res.LastInsertId()
 }
 
+// LoginDevice returns the device a client signs in from: the user's device
+// with the same key, updated, revoked no more and with its earlier sessions
+// ended (a reinstalled app cannot end them itself), or else a new device. An
+// empty key always makes a new device.
+func (s *Store) LoginDevice(ctx context.Context, userID int64, key, name, os, ip, version string) (int64, error) {
+	if key == "" {
+		return s.CreateDevice(ctx, userID, name, os, ip, version)
+	}
+	var id int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT id FROM devices WHERE user_id=? AND device_key=? ORDER BY id DESC LIMIT 1 FOR UPDATE`, userID, key).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			res, err := tx.ExecContext(ctx, `INSERT INTO devices(user_id, device_key, name, os, last_seen, last_ip, client_version) VALUES (?,?,?,?,NOW(3),?,?)`,
+				userID, key, name, os, ip, version)
+			if err != nil {
+				return err
+			}
+			id, err = res.LastInsertId()
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE devices SET name=?, os=?, last_seen=NOW(3), last_ip=?, client_version=?, revoked=0 WHERE id=?`,
+			name, os, ip, version, id); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE device_id=?`, id)
+		return err
+	})
+	return id, err
+}
+
 // ListDevices returns the devices that are not revoked. Revoked ones stay in
 // the database so transfer history keeps their names.
 func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {

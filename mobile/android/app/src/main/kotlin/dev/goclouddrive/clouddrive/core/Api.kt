@@ -63,6 +63,17 @@ class Api(base: String, pin: String, private val version: String) {
 
     companion object {
         const val PREFIX = "/api/v1"
+
+        /**
+         * Lets the server know this phone when it signs in again, also after a
+         * reinstall (see the Go proto.LoginRequest): a hash of Android's ID for
+         * this app on this phone, and the user. "" without an ID.
+         */
+        fun deviceKey(androidId: String, username: String): String {
+            if (androidId.isEmpty()) return ""
+            val h = MessageDigest.getInstance("SHA-256").digest("gocd-device-v1\u0000$androidId\u0000android\u0000$username".toByteArray())
+            return h.joinToString("") { "%02x".format(it) }
+        }
         const val RESUMABLE_THRESHOLD = 8L shl 20
         const val CHUNK = 4L shl 20
         private val JSON = "application/json".toMediaType()
@@ -172,8 +183,9 @@ class Api(base: String, pin: String, private val version: String) {
         send(req(path).method(method, rb).build()).use { return it.body?.string() ?: "" }
     }
 
-    fun login(username: String, token: String, pairingCode: String, device: String): JSONObject {
+    fun login(username: String, token: String, pairingCode: String, device: String, deviceKey: String): JSONObject {
         val b = JSONObject().put("username", username).put("device_name", device).put("os", "android")
+        if (deviceKey.isNotEmpty()) b.put("device_key", deviceKey)
         if (pairingCode.isNotEmpty()) b.put("pairing_code", pairingCode) else b.put("token", token)
         return JSONObject(json("POST", "/login", b))
     }

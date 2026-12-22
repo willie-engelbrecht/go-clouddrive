@@ -32,6 +32,7 @@ databases and never touch `DB_NAME`.
 | Missing sync folder | `TestMissingSyncFolder` | a sync folder that is gone at start deletes nothing on the server |
 | Stopping the watcher | `TestWatcherClose` | stopping never waits for the next file change (Windows) |
 | Windows of the client | `TestRenderWindows` | every window renders (`GOCD_RENDER_DIR=DIR` saves screenshots) |
+| Known devices | `TestDeviceKey` (server and client) | signing in again with the same device key keeps the device and ends its old sessions; another key or none is a new device; signing out takes it off the list |
 | Phone pairing | `TestPairing`, `TestPairURL` | a pairing code needs a signed-in user, works once, for its own user and only until it expires; the QR link holds server, user, code and certificate pin |
 | Android crypto | `TestWriteVectors`, `TestKotlinVectors`, `CryptoTest` | the app's Kotlin crypto reads what Go writes and Go reads what Kotlin writes: keys, streams, MACs, sealed keys, vault keys, recovery keys, vault names |
 | Android app | `DriveTest` (on a phone, against `TestMobileHarness`) | pairing, passphrase, listing, sorting, filters, downloads, previews, uploads, folders, stars, rename, delete, a shared folder, vaults, the Files picker, offline copies stay encrypted |
@@ -248,5 +249,5 @@ test server, and a phone with the app installed.
 ### Upgrading
 
 1. Back up the database, then upgrade the server only. *Expect:* migration
-   `0006`, `0007` and `0008` run, and clients of the previous version keep syncing.
+   `0006` to `0009` run, and clients of the previous version keep syncing.
 2. Let the clients update. *Expect:* nothing is downloaded or uploaded again.

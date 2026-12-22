@@ -105,7 +105,8 @@ class Drive private constructor(val ctx: Context) {
         val a = api
         a.session = ""
         val device = (Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL).take(100)
-        val r = a.login(username.trim(), token.trim(), code.trim(), device)
+        val androidId = android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty()
+        val r = a.login(username.trim(), token.trim(), code.trim(), device, Api.deviceKey(androidId, username.trim()))
         a.session = r.getString("session")
         secrets = Secrets(session = a.session).also { Secrets.save(ctx, it) }
         settings.username = username.trim()

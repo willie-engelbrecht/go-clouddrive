@@ -201,7 +201,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "device"
 	}
-	devID, err := a.Store.CreateDevice(r.Context(), u.ID, trunc(name, 100), trunc(req.OS, 32), ClientIP(r), clientVersion(r))
+	devID, err := a.Store.LoginDevice(r.Context(), u.ID, trunc(req.DeviceKey, 64), trunc(name, 100), trunc(req.OS, 32), ClientIP(r), clientVersion(r))
 	if err != nil {
 		writeDBErr(w, err)
 		return
@@ -239,8 +239,13 @@ func trunc(s string, n int) string {
 	return s
 }
 
+// logout signs the device out: it leaves the device list, and its sessions end.
 func (a *API) logout(w http.ResponseWriter, r *http.Request) {
-	a.Store.DeleteSession(r.Context(), bearer(r))
+	if id := session(r).DeviceID; id != 0 {
+		a.Store.RevokeDevice(r.Context(), id)
+	} else {
+		a.Store.DeleteSession(r.Context(), bearer(r))
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
