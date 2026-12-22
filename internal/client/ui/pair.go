@@ -54,23 +54,24 @@ func (a *App) buildPair(w fyne.Window) {
 	var expires time.Time
 	var gen int // the newest code; older timers stop
 	var newCode *widget.Button
+	var get func()
 
 	var tick func(g int)
 	tick = func(g int) {
-		if g != gen {
+		if g != gen || a.windows["pair"] != w { // a newer code, or the window closed
 			return
 		}
 		left := time.Until(expires).Round(time.Second)
-		if left <= 0 {
+		if left <= 0 { // expired: show a new code
 			img.Image = nil
 			img.Refresh()
-			msg.SetText("The code has expired. Choose Generate New Code for another one.")
+			get()
 			return
 		}
 		msg.SetText(fmt.Sprintf("Code expires in %d:%02d", int(left.Minutes()), int(left.Seconds())%60))
 		time.AfterFunc(time.Second, func() { fyne.Do(func() { tick(g) }) })
 	}
-	get := func() {
+	get = func() {
 		newCode.Disable()
 		msg.SetText("Getting a code…")
 		var p *proto.Pairing

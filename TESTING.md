@@ -214,8 +214,8 @@ test server, and a phone with the app installed.
 1. On a computer choose **Connect a phone…**. In the app choose **Scan QR code**
    and scan it. *Expect:* the passphrase screen without a certificate
    question. Scan the same code again from another phone or after signing
-   out. *Expect:* refused. Wait 5 minutes. *Expect:* the window says the code
-   expired; **Generate New Code** makes one that works.
+   out. *Expect:* refused. Wait 5 minutes. *Expect:* the window shows a new code
+   by itself, which works. **Generate New Code** also makes one at once.
 2. Sign out, then sign in by hand with a token. *Expect:* "Trust this server?"
    with the fingerprint the admin UI shows. A wrong passphrase is refused.
 3. Scroll through a folder with hundreds of files. *Expect:* it keeps loading,
