@@ -9,6 +9,8 @@
 #
 # The admin UI is then at https://<this host>:8443/admin/. Settings, read from
 # .env (or the environment) so this file needs no local edits:
+#   LISTEN_ADDR    port the server listens on inside the container (default
+#                  8443); a bare port here, as it is also used in ports below
 #   GOCD_BIND      host address to listen on (default 0.0.0.0 = all)
 #   GOCD_PORT      host port (default 8443)
 #   GOCD_DATA_DIR  data folder (default /opt/go-clouddrive/data; encrypted
@@ -21,14 +23,14 @@ services:
     image: localhost/go-clouddrive:latest
     env_file: .env
     environment:
+      LISTEN_ADDR: "${LISTEN_ADDR:-8443}"
       # Fixed paths inside the container; these win over the same keys in .env.
-      LISTEN_ADDR: ":8443"
       DEFAULT_VOLUME_PATH: /data
       CLIENTS_DIR: /usr/share/gocd/clients
       TLS_CERT: /data/tls/server.crt
       TLS_KEY: /data/tls/server.key
     ports:
-      - "${GOCD_BIND:-0.0.0.0}:${GOCD_PORT:-8443}:8443"
+      - "${GOCD_BIND:-0.0.0.0}:${GOCD_PORT:-8443}:${LISTEN_ADDR:-8443}"
     volumes:
       - ${GOCD_DATA_DIR:-/opt/go-clouddrive/data}:/data:Z
     healthcheck:

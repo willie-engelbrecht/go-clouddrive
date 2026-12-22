@@ -43,7 +43,7 @@ create tables in `DB_NAME` (migrations run at start-up), and to create and drop
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | MySQL connection |
 | `DB_TEST_NAME` | prefix for throw-away test databases |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | admin account created on first start |
-| `LISTEN_ADDR` | default `:8443` |
+| `LISTEN_ADDR` | port to listen on, such as `8443` (default), or `host:port` |
 | `PUBLIC_URL` | the URL clients use |
 | `TLS_CERT`, `TLS_KEY` | PEM files; empty = plain HTTP (testing only) |
 | `DEFAULT_VOLUME_PATH` | path of the first storage volume, "Default Volume", created if no volume exists (`/data` in the container) |

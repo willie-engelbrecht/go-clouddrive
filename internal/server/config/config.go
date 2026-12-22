@@ -57,6 +57,9 @@ func Load(envFile string) (*Config, error) {
 		DefaultVolumePath: get("DEFAULT_VOLUME_PATH", "./data"),
 		ClientsDir:        get("CLIENTS_DIR", "dist/clients"),
 	}
+	if _, err := strconv.Atoi(c.ListenAddr); err == nil {
+		c.ListenAddr = ":" + c.ListenAddr // a bare port such as 8443
+	}
 	c.BackupDir = get("BACKUP_DIR", filepath.Join(c.DefaultVolumePath, "backups"))
 	for _, n := range []struct {
 		key      string
