@@ -294,6 +294,28 @@ func (s *Store) AuthenticateToken(ctx context.Context, username, token string) (
 	return s.GetUserByName(ctx, username)
 }
 
+// CreatePairingCode makes a code that signs userID in once, until ttl ends.
+func (s *Store) CreatePairingCode(ctx context.Context, userID int64, ttl time.Duration) (string, time.Time, error) {
+	code, hash := NewSecret("gcp_")
+	exp := time.Now().Add(ttl).UTC()
+	s.DB.ExecContext(ctx, `DELETE FROM pairing_codes WHERE expires_at<NOW(3) OR used=1`)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO pairing_codes(code_hash, user_id, expires_at) VALUES (?,?,?)`, hash, userID, exp)
+	return code, exp, err
+}
+
+// AuthenticatePairingCode checks a username + pairing code and uses the code up.
+func (s *Store) AuthenticatePairingCode(ctx context.Context, username, code string) (*User, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE pairing_codes p JOIN users u ON u.id=p.user_id SET p.used=1
+		WHERE p.code_hash=? AND u.username=? AND p.used=0 AND p.expires_at>NOW(3) AND u.disabled=0`, HashSecret(code), username)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return nil, ErrNotFound
+	}
+	return s.GetUserByName(ctx, username)
+}
+
 // ---- devices ----
 
 type Device struct {

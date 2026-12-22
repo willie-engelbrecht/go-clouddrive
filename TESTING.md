@@ -32,6 +32,11 @@ databases and never touch `DB_NAME`.
 | Missing sync folder | `TestMissingSyncFolder` | a sync folder that is gone at start deletes nothing on the server |
 | Stopping the watcher | `TestWatcherClose` | stopping never waits for the next file change (Windows) |
 | Windows of the client | `TestRenderWindows` | every window renders (`GOCD_RENDER_DIR=DIR` saves screenshots) |
+| Phone pairing | `TestPairing`, `TestPairURL` | a pairing code needs a signed-in user, works once, for its own user and only until it expires; the QR link holds server, user, code and certificate pin |
+| Android crypto | `TestWriteVectors`, `TestKotlinVectors`, `CryptoTest` | the app's Kotlin crypto reads what Go writes and Go reads what Kotlin writes: keys, streams, MACs, sealed keys, vault keys, recovery keys, vault names |
+| Android app | `DriveTest` (on a phone, against `TestMobileHarness`) | pairing, passphrase, listing, sorting, filters, downloads, previews, uploads, folders, stars, rename, delete, a shared folder, vaults, the Files picker, offline copies stay encrypted |
+
+The Android tests run separately; [mobile/README.md](mobile/README.md#testing) has the commands.
 
 ## Manual test plans
 
@@ -201,8 +206,41 @@ Use a test bucket, or a different **folder** than the real one.
    afterwards the admin UI wants the old administrator's password, and a
    client signed in to this server gets all files.
 
+### 12. Android app
+
+Use `TestMobileHarness` (see [mobile/README.md](mobile/README.md#testing)) or a
+test server, and a phone with the app installed.
+
+1. On a computer choose **Connect a phone…**. In the app choose **Scan QR code**
+   and scan it. *Expect:* the passphrase screen without a certificate
+   question. Scan the same code again from another phone or after signing
+   out. *Expect:* refused. Wait 5 minutes. *Expect:* the window says the code
+   expired; **New code** makes one that works.
+2. Sign out, then sign in by hand with a token. *Expect:* "Trust this server?"
+   with the fingerprint the admin UI shows. A wrong passphrase is refused.
+3. Scroll through a folder with hundreds of files. *Expect:* it keeps loading,
+   2 columns upright and 4 sideways, previews for images, videos and PDFs.
+   Change sort and filters.
+4. Open a photo, a PDF and a video. *Expect:* they open in the phone's apps.
+5. Add a star; open **Starred**. Make a folder available offline, turn on
+   airplane mode and open its files. *Expect:* they open; **Offline files** in
+   the menu lists the folder.
+6. With **+** upload two files, make a folder and take a photo. *Expect:* they
+   reach the computers within seconds, byte for byte. Upload a file with a
+   name that exists. *Expect:* `name (1).ext`.
+7. In another app (the Gallery) choose **Share** → Cloud Drive → a shared
+   folder. In another app's **Save as**, choose Cloud Drive. *Expect:* both
+   files reach the computers; in a folder shared as viewer you cannot upload.
+8. Open a vault with a wrong password, the password and the recovery key.
+   Upload a file into it. *Expect:* the computer shows it in the vault. Leave
+   the app for longer than the auto-lock time. *Expect:* the vault is locked.
+9. Rename and delete a file on the phone, and on a computer. *Expect:* both
+   sides follow (the phone while it is open, or after pull-to-refresh).
+10. Leave the app in the background. *Expect:* `adb shell dumpsys jobscheduler`
+    shows only the periodic refresh, with its battery and network conditions.
+
 ### Upgrading
 
 1. Back up the database, then upgrade the server only. *Expect:* migration
-   `0006` and `0007` run, and clients of the previous version keep syncing.
+   `0006`, `0007` and `0008` run, and clients of the previous version keep syncing.
 2. Let the clients update. *Expect:* nothing is downloaded or uploaded again.

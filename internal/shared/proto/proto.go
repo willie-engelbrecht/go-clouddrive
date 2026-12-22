@@ -33,10 +33,19 @@ type ClientUpdate struct {
 }
 
 type LoginRequest struct {
-	Username   string `json:"username"`
-	Token      string `json:"token"`
-	DeviceName string `json:"device_name"`
-	OS         string `json:"os"`
+	Username string `json:"username"`
+	Token    string `json:"token"`
+	// PairingCode signs in instead of Token: a one-time code from POST
+	// /pairing, shown as a QR code by a signed-in desktop client.
+	PairingCode string `json:"pairing_code,omitempty"`
+	DeviceName  string `json:"device_name"`
+	OS          string `json:"os"`
+}
+
+// Pairing is a one-time sign-in code (POST /api/v1/pairing).
+type Pairing struct {
+	Code    string `json:"code"`
+	Expires int64  `json:"expires"` // unix ms
 }
 
 type LoginResponse struct {

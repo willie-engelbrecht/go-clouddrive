@@ -45,6 +45,7 @@ type App struct {
 	itVaults  *fyne.MenuItem
 	itLock    *fyne.MenuItem // lock all vaults
 	itAccount *fyne.MenuItem
+	itPhone   *fyne.MenuItem
 	itUpdate  *fyne.MenuItem // Linux: "Update available", once one is
 
 	// Used on the UI thread only.
@@ -161,6 +162,7 @@ func (a *App) buildMenu() {
 	a.itVaults = fyne.NewMenuItem("Vaults…", a.showVaults)
 	a.itLock = fyne.NewMenuItem("Lock vaults now", func() { a.lockVaults() })
 	a.itAccount = fyne.NewMenuItem("Sign in…", a.accountAction)
+	a.itPhone = fyne.NewMenuItem("Connect a phone…", a.showPair)
 	a.menu = fyne.NewMenu("Go-CloudDrive",
 		a.itStatus,
 		fyne.NewMenuItemSeparator(),
@@ -174,6 +176,7 @@ func (a *App) buildMenu() {
 		fyne.NewMenuItem("Performance", a.showPerformance),
 		fyne.NewMenuItem("Settings", a.showSettings),
 		fyne.NewMenuItemSeparator(),
+		a.itPhone,
 		a.itAccount,
 		&fyne.MenuItem{Label: "Version " + version.Version, Disabled: true},
 	)
@@ -227,6 +230,7 @@ func (a *App) updateStatus(s core.Status) {
 	a.itShared.Disabled = !s.LoggedIn
 	a.itRestore.Disabled = !s.LoggedIn
 	a.itVaults.Disabled = !s.LoggedIn
+	a.itPhone.Disabled = !s.LoggedIn
 	a.itLock.Disabled = !a.c.AnyUnlocked()
 	if a.c.Cfg.Paused {
 		a.itPause.Label = "Resume syncing"

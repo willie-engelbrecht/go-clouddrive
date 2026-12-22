@@ -1,0 +1,187 @@
+import 'package:flutter/material.dart';
+
+import 'drive.dart';
+import 'home.dart';
+
+/// The menu at the top left.
+class AppDrawer extends StatelessWidget {
+  final Map status;
+  final List<Space> spaces;
+  const AppDrawer({super.key, required this.status, required this.spaces});
+
+  @override
+  Widget build(BuildContext context) {
+    final anyUnlocked = spaces.any((s) => s.vault && s.unlocked);
+    return Drawer(
+      child: SafeArea(
+        child: ListView(children: [
+          ListTile(
+            leading: Image.asset('assets/icon.png', width: 40),
+            title: const Text('Cloud Drive', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text('${status['username']}\n${status['serverUrl']}'),
+            isThreeLine: true,
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.offline_pin_outlined),
+            title: const Text('Offline files'),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflinePage()));
+            },
+          ),
+          if (anyUnlocked)
+            ListTile(
+              leading: const Icon(Icons.lock_outline),
+              title: const Text('Lock vaults now'),
+              onTap: () {
+                Navigator.pop(context);
+                Drive.lockVaults();
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.settings_outlined),
+            title: const Text('Settings'),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(status: status)));
+            },
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The files and folders kept on this phone.
+class OfflinePage extends StatelessWidget {
+  const OfflinePage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Offline files')),
+      body: ItemGrid(
+        load: (o, n) async => (await Drive.call<List>('pinned')).skip(o).take(n).map((m) => Item.fromMap(m as Map)).toList(),
+        onTap: (i) async {
+          if (i.isDir) return;
+          try {
+            await Drive.open(i);
+          } catch (e) {
+            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+          }
+        },
+        onLongPress: (i) async {
+          await Drive.setOffline(i, false);
+          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${i.name} is no longer kept offline.')));
+        },
+        empty: 'Nothing is kept offline yet. Long-press a file or folder and choose "Make available offline".',
+      ),
+    );
+  }
+}
+
+class SettingsPage extends StatefulWidget {
+  final Map status;
+  const SettingsPage({super.key, required this.status});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  Map? s;
+
+  @override
+  void initState() {
+    super.initState();
+    Drive.settings().then((v) => setState(() => s = v));
+  }
+
+  Future<void> set(String key, Object value) async {
+    await Drive.setSetting(key, value);
+    final v = await Drive.settings();
+    setState(() => s = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = this.s;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: s == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(children: [
+              const _Header('Server'),
+              ListTile(title: const Text('Server'), subtitle: Text(s['serverUrl'] as String)),
+              ListTile(title: const Text('Signed in as'), subtitle: Text(s['username'] as String)),
+              if ((s['pin'] as String).isNotEmpty)
+                ListTile(title: const Text('Trusted certificate'), subtitle: Text(s['pin'] as String, style: const TextStyle(fontSize: 11))),
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: const Text('Sign out'),
+                subtitle: const Text('To use another server or account, sign out, then sign in by QR code or by hand.'),
+                onTap: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: const Text('Sign out?'),
+                      content: const Text('Offline copies and previews are removed from this phone. Uploads not finished yet are lost.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Sign out')),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  await Drive.signOut();
+                  if (context.mounted) Navigator.popUntil(context, (r) => r.isFirst);
+                },
+              ),
+              const _Header('Network and battery'),
+              SwitchListTile(
+                title: const Text('Previews on Wi-Fi only'),
+                subtitle: const Text('A preview needs the file to be downloaded once.'),
+                value: s['previewsWifiOnly'] as bool,
+                onChanged: (v) => set('previewsWifiOnly', v),
+              ),
+              SwitchListTile(
+                title: const Text('Update offline files on Wi-Fi only'),
+                value: s['offlineWifiOnly'] as bool,
+                onChanged: (v) => set('offlineWifiOnly', v),
+              ),
+              ListTile(
+                title: const Text('Update offline files every'),
+                trailing: DropdownButton<int>(
+                  value: s['refreshHours'] as int,
+                  items: [for (final h in [1, 3, 6, 12, 24]) DropdownMenuItem(value: h, child: Text('$h hour${h == 1 ? '' : 's'}'))],
+                  onChanged: (v) => set('refreshHours', v!),
+                ),
+              ),
+              const _Header('Vaults'),
+              ListTile(
+                title: const Text('Lock vaults after leaving the app'),
+                trailing: DropdownButton<int>(
+                  value: s['vaultLockMinutes'] as int,
+                  items: [
+                    for (final m in [1, 5, 15, 60]) DropdownMenuItem(value: m, child: Text('$m min')),
+                    const DropdownMenuItem(value: 0, child: Text('When it closes')),
+                  ],
+                  onChanged: (v) => set('vaultLockMinutes', v!),
+                ),
+              ),
+            ]),
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  final String text;
+  const _Header(this.text);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+        child: Text(text, style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold)),
+      );
+}

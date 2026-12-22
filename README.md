@@ -644,6 +644,52 @@ If a file was changed on two computers before they synced, both versions are
 kept. The one that lost is renamed `name (conflict <computer> <date>).ext`. An
 edit beats a delete.
 
+## Android app
+
+**Cloud Drive** (in [mobile/](mobile/README.md)) works like Google Drive: files
+stay on the server, and you choose which files and folders to keep on the
+phone. It needs a server with migration `0008` (pairing codes) and an account
+whose passphrase was set on a computer; setting up the account, the recovery
+key, the passphrase and who a folder is shared with stays on the computers.
+
+### Connect
+
+On a signed-in computer choose **Connect a phone…** in the tray menu. In the
+app choose **Scan QR code** and point the camera at the code. The QR code holds
+the server address, your user name, the server's certificate fingerprint and
+a code that works once, for 5 minutes; it does not hold your passphrase, which
+you then type on the phone. Without a computer at hand, enter the server, user
+name and a token from the admin UI and choose **Sign in**; the app shows the
+certificate fingerprint to confirm.
+
+### Use
+
+- **Home** shows your files in a grid with previews; **Starred** the files you
+  starred (stars stay on the phone); **Shared** your shared folders and vaults.
+- Sort by name, date or size, and filter by folders, images, videos, documents
+  or audio.
+- Tap a file to open it in another app. Hold it for Add star, Make available
+  offline, Send a copy, Rename and Delete.
+- **+** uploads files from the phone (**Upload files**), makes a folder or takes a photo.
+- Other apps save into Cloud Drive through **Share** and through the system's
+  file picker (Cloud Drive appears next to Downloads).
+- Tap a locked vault to unlock it with its password or the recovery key. Vaults
+  lock again a few minutes after you leave the app (see Settings).
+
+Files are decrypted only on the phone. Offline copies stay encrypted on disk
+and are decrypted when you open them; decrypted files are deleted when vaults
+lock and when the app starts.
+
+### Battery and data
+
+The app keeps no connection open in the background: it listens for changes
+only while it is on screen. Offline files are updated by a background job
+every 6 hours (setting), only when the battery is not low and by default only
+on Wi-Fi. A preview needs the file to be downloaded once, so previews are made
+only for images, videos and PDFs, by default only on Wi-Fi, and then kept.
+Uploads wait for a network and continue after the app closes. The app sends
+no usage or performance data.
+
 ## Development
 
 ```sh

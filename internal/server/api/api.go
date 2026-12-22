@@ -38,6 +38,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"/login", a.login)
 	mux.HandleFunc("GET "+p+"/ping", a.ping)
 	mux.HandleFunc("POST "+p+"/logout", a.auth(a.logout))
+	mux.HandleFunc("POST "+p+"/pairing", a.auth(a.pairing))
 	mux.HandleFunc("GET "+p+"/spaces", a.auth(a.spaces))
 	mux.HandleFunc("GET "+p+"/keys", a.auth(a.getKeys))
 	mux.HandleFunc("PUT "+p+"/keys", a.auth(a.putKeys))
@@ -181,7 +182,13 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	u, err := a.Store.AuthenticateToken(r.Context(), strings.TrimSpace(req.Username), req.Token)
+	var u *db.User
+	var err error
+	if req.PairingCode != "" {
+		u, err = a.Store.AuthenticatePairingCode(r.Context(), strings.TrimSpace(req.Username), req.PairingCode)
+	} else {
+		u, err = a.Store.AuthenticateToken(r.Context(), strings.TrimSpace(req.Username), req.Token)
+	}
 	if err != nil {
 		if !errors.Is(err, db.ErrNotFound) {
 			slog.Error("login", "err", err)
@@ -211,6 +218,18 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("client login", "user", u.Username, "device", name, "ip", ClientIP(r))
 	writeJSON(w, http.StatusOK, proto.LoginResponse{Session: tok, UserID: u.ID, DeviceID: devID, Spaces: spaces, ReadOnly: u.ReadOnly})
+}
+
+// pairingTTL is how long a code for connecting a phone works.
+const pairingTTL = 5 * time.Minute
+
+func (a *API) pairing(w http.ResponseWriter, r *http.Request) {
+	code, exp, err := a.Store.CreatePairingCode(r.Context(), session(r).UserID, pairingTTL)
+	if err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.Pairing{Code: code, Expires: exp.UnixMilli()})
 }
 
 func trunc(s string, n int) string {

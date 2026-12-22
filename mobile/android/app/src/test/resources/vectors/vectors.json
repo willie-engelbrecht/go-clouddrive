@@ -1,0 +1,77 @@
+{
+  "kek": {
+    "kek": "9726b07b9b0a775e5c45da7e3e27be8286997692c2b71834e875bdd7fb9829b4",
+    "pass": "correct horse",
+    "salt": "8c8a2457a6b4b036c6450a6724907a40"
+  },
+  "mac": {
+    "data": "hello, world",
+    "mac": "007f1323ea96a3ca775cde7ab1127962b7f5fbb818265ccca07d0f3193da695b",
+    "mac_key": "a186005f9856ff5ff4de3a088c024bbd249c8656e4cb05779259fce561ddebcd",
+    "space_key": "083097de83a0a9c57d874680a75676983192b9a25fbc664466bc858c72cc1f21"
+  },
+  "names": {
+    "items": [
+      {
+        "enc": "eRBQs-EAoVfudNDarKJ5Od5c8tPe",
+        "plain": "a.txt"
+      },
+      {
+        "enc": "Dd6ZHeFduX_3UoasuBgHbPURElReiA/Z0DpooN2fCoHHLv5zsXkVmTGjmE/LV5jwz2NlC7NHCiodfmJ1C2mW8fzRfemPQ",
+        "plain": "Photos/2024/IMG 1.jpg"
+      },
+      {
+        "enc": "R6D6Km9SL5AMLZUYhVgZru2S5WkMKGzrIdZU/sMF5TyQ8It--rJYXS4EwdmITXVP3moXCur0JjQ",
+        "plain": "ünïcødé/файл.pdf"
+      }
+    ],
+    "space_key": "083097de83a0a9c57d874680a75676983192b9a25fbc664466bc858c72cc1f21"
+  },
+  "recovery": {
+    "key": "MJ47-IQKT-QHOY-XMZO-WAHM-AU4N-XAIH-2TXC",
+    "normalized": "MJ47IQKTQHOYXMZOWAHMAU4NXAIH2TXC",
+    "priv": "a9d7d669b6dbb060e9118e87f51dbe5ee9010134e3e5d6e2b30394bf21fe484a",
+    "pub": "54208d8b0e052c92e4bf191e191f85fa3457c9c1be2c46507deb943f1f88e96a"
+  },
+  "seal": {
+    "key": "fed640600acc239f844d190158617dc3f72994b0a35b5a8e2d3ce335100a34d9",
+    "priv": "2aacf8cb52918bfa173958c822f0b6b065a592b4c7eee951d69fdc5418609d42",
+    "pub": "8e102fc3df273abddf72e1baea1b4cbec003d48c9965b184115cb2f76dc1250b",
+    "sealed": "b73853f0ef1006df6efac110308671db952a27202dbfaaf6a94ced72cf7c3c46734323375eb1a3a7b9c8369b3a38f9fcf3e63a80188a04024e58701855e35c312c5d2c5461eed4e47e9f373724518e564367a402782d08de436c9963"
+  },
+  "streams": {
+    "items": [
+      {
+        "cipher_sha256": "837dcdaa324d98cadfef5974a1f9bf7e903a3382b38349869d8b855928827f74",
+        "file": "stream-0.bin",
+        "size": 0
+      },
+      {
+        "cipher_sha256": "41f777d61722de44476795b906d40898ac019031fd6608287de52bc08d090b09",
+        "file": "stream-100.bin",
+        "size": 100
+      },
+      {
+        "cipher_sha256": "0e6ca68365d63ab4ca993057215f2b04b4841d33c9928d99aacf54ca1c181c3e",
+        "file": "stream-1048576.bin",
+        "size": 1048576
+      },
+      {
+        "cipher_sha256": "981bce8346a22e96ec03d5c2f3f008e2ac559ce512fdc525a7596720abd35749",
+        "file": "stream-1048581.bin",
+        "size": 1048581
+      }
+    ],
+    "space_key": "083097de83a0a9c57d874680a75676983192b9a25fbc664466bc858c72cc1f21"
+  },
+  "vault": {
+    "key": "fed640600acc239f844d190158617dc3f72994b0a35b5a8e2d3ce335100a34d9",
+    "locked": "57916454398de189d2fecf8e66813be9faf457f7153bf3e713f8509ceb9140f05e4d9ae1cd0fa3082c5b19dcfb6cba5847cde34d9c478d309e549749eec3e53ef5364d9c3edc3e796252391c",
+    "password": "vault pass"
+  },
+  "wrap": {
+    "kek": "9726b07b9b0a775e5c45da7e3e27be8286997692c2b71834e875bdd7fb9829b4",
+    "key": "fed640600acc239f844d190158617dc3f72994b0a35b5a8e2d3ce335100a34d9",
+    "wrapped": "b2cd5a8a332590a95725e80aa6602a3d4b254add136154b0f1ea6f5688abe999149504cffb5a5c38fef3865860b8c3c02fe63dc8a7533eac131028ee"
+  }
+}

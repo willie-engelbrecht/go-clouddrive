@@ -276,6 +276,12 @@ func (c *Client) Login(ctx context.Context, req proto.LoginRequest) (*proto.Logi
 	return &out, nil
 }
 
+// Pairing asks for a one-time code that signs a phone in as this user.
+func (c *Client) Pairing(ctx context.Context) (*proto.Pairing, error) {
+	var out proto.Pairing
+	return &out, c.doJSON(ctx, "POST", "/pairing", nil, &out)
+}
+
 func (c *Client) Logout(ctx context.Context) error { return c.doJSON(ctx, "POST", "/logout", nil, nil) }
 
 func (c *Client) Spaces(ctx context.Context) ([]proto.Space, error) {
