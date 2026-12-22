@@ -20,9 +20,10 @@ const Interval = 15 * time.Second
 
 // counters is the traffic of the whole server or of one device.
 type counters struct {
-	bytesIn, bytesOut    atomic.Int64
-	uploads, downloads   atomic.Int64
-	activeUp, activeDown atomic.Int64
+	bytesIn, bytesOut  atomic.Int64
+	uploads, downloads atomic.Int64
+	recentUp           window // finished in the last minute, for the dashboard
+	recentDown         window
 
 	mu          sync.Mutex
 	latSum      float64
@@ -55,24 +56,51 @@ func (m *Metrics) device(id int64) *counters {
 func (m *Metrics) Request() { m.requests.Add(1) }
 
 func (m *Metrics) UploadDone(dev int64) {
-	m.all.uploads.Add(1)
-	m.device(dev).uploads.Add(1)
+	now := time.Now()
+	for _, c := range []*counters{&m.all, m.device(dev)} {
+		c.uploads.Add(1)
+		c.recentUp.add(now)
+	}
 }
 
 func (m *Metrics) DownloadDone(dev int64) {
-	m.all.downloads.Add(1)
-	m.device(dev).downloads.Add(1)
+	now := time.Now()
+	for _, c := range []*counters{&m.all, m.device(dev)} {
+		c.downloads.Add(1)
+		c.recentDown.add(now)
+	}
 }
 
-// Active counts a transfer of a device as running until done is called.
-func (m *Metrics) Active(dev int64, up bool) (done func()) {
-	a, d := &m.all.activeDown, &m.device(dev).activeDown
-	if up {
-		a, d = &m.all.activeUp, &m.device(dev).activeUp
+// window counts events of the last 60 seconds, in one-second buckets.
+type window struct {
+	mu  sync.Mutex
+	sec [60]int64 // the Unix second each bucket counts
+	n   [60]int64
+}
+
+func (w *window) add(now time.Time) {
+	s := now.Unix()
+	i := s % 60
+	w.mu.Lock()
+	if w.sec[i] != s {
+		w.sec[i], w.n[i] = s, 0
 	}
-	a.Add(1)
-	d.Add(1)
-	return func() { a.Add(-1); d.Add(-1) }
+	w.n[i]++
+	w.mu.Unlock()
+}
+
+// count returns the number of events in the 60 seconds up to now.
+func (w *window) count(now time.Time) int64 {
+	s := now.Unix()
+	var total int64
+	w.mu.Lock()
+	for i := range w.sec {
+		if s-w.sec[i] < 60 {
+			total += w.n[i]
+		}
+	}
+	w.mu.Unlock()
+	return total
 }
 
 // Latency records one round-trip time measurement to a device.
@@ -206,8 +234,8 @@ func (m *Metrics) flush(ctx context.Context, store *db.Store, minute time.Time) 
 
 // Live is a snapshot of counters not yet flushed, for the dashboard.
 type Live struct {
-	ActiveUploads   int64    `json:"active_uploads"`
-	ActiveDownloads int64    `json:"active_downloads"`
+	RecentUploads   int64    `json:"recent_uploads"` // finished in the last 60 seconds
+	RecentDownloads int64    `json:"recent_downloads"`
 	BytesIn         int64    `json:"bytes_in"`
 	BytesOut        int64    `json:"bytes_out"`
 	Uploads         int64    `json:"-"`
@@ -229,8 +257,9 @@ func (m *Metrics) Live(dev int64) Live {
 		lat = &v
 	}
 	c.mu.Unlock()
+	now := time.Now()
 	return Live{
-		ActiveUploads: c.activeUp.Load(), ActiveDownloads: c.activeDown.Load(),
+		RecentUploads: c.recentUp.count(now), RecentDownloads: c.recentDown.count(now),
 		BytesIn: c.bytesIn.Load(), BytesOut: c.bytesOut.Load(),
 		Uploads: c.uploads.Load(), Downloads: c.downloads.Load(), LatencyMS: lat,
 	}

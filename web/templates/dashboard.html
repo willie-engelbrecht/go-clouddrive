@@ -24,7 +24,7 @@
   <div class="tile"><div class="k">Data in</div><div class="v" data-b="BytesIn">{{bytes .Data.Totals.BytesIn}}</div><div class="s"><span data-t="Uploads">{{.Data.Totals.Uploads}}</span> uploads in the <span data-range>{{.Data.Totals.Range}}</span></div></div>
   <div class="tile"><div class="k">Data out</div><div class="v" data-b="BytesOut">{{bytes .Data.Totals.BytesOut}}</div><div class="s"><span data-t="Downloads">{{.Data.Totals.Downloads}}</span> downloads in the <span data-range>{{.Data.Totals.Range}}</span></div></div>
   <div class="tile"><div class="k">Latency</div><div class="v" id="live-lat">–</div><div class="s">{{if $dev}}round trip to this device{{else}}avg. client round trip{{end}}</div></div>
-  <div class="tile"><div class="k">Active transfers</div><div class="v" id="live-active">–</div><div class="s" id="live-active-s">&nbsp;</div></div>
+  <div class="tile"><div class="k">Transfers</div><div class="v" id="live-active">–</div><div class="s" id="live-active-s">&nbsp;</div></div>
 </div>
 
 <div class="card">

@@ -392,7 +392,6 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	defer a.Metrics.Active(s.DeviceID, true)()
 
 	rec := func(ok bool, n int64, msg string) {
 		a.Store.RecordTransfer(context.WithoutCancel(r.Context()), db.Transfer{UserID: s.UserID,
@@ -513,7 +512,6 @@ func (a *API) uploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	defer a.Metrics.Active(s.DeviceID, true)()
 	n, err := storage.AppendPart(part, offset, a.Metrics.CountReader(s.DeviceID, r.Body), u.CipherSize)
 	if errors.Is(err, storage.ErrOffset) {
 		writeJSON(w, http.StatusRequestedRangeNotSatisfiable, proto.UploadStatus{ID: u.ID, Received: n})
@@ -601,7 +599,6 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	defer a.Metrics.Active(s.DeviceID, false)()
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(f.CipherSize, 10))

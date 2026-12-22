@@ -75,8 +75,8 @@
     document.querySelectorAll("[data-range]").forEach((el) => (el.textContent = t.Range));
     const live = m.live;
     document.getElementById("live-lat").textContent = fmtMs(live.latency_ms);
-    document.getElementById("live-active").textContent = live.active_uploads + live.active_downloads;
-    document.getElementById("live-active-s").textContent = live.active_uploads + " up · " + live.active_downloads + " down";
+    document.getElementById("live-active").textContent = live.recent_uploads + live.recent_downloads;
+    document.getElementById("live-active-s").textContent = live.recent_uploads + " up · " + live.recent_downloads + " down in the last minute";
     const s = m.series;
     if (!s) return;
     const labels = s.ts.map((ts) => timeLabel(ts, s.bucket_seconds));
