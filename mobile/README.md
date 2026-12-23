@@ -108,7 +108,7 @@ touch $GOCD_MOBILE_DIR/stop            # stops the harness
 
 `DriveTest` runs on the phone and checks the core end to end: sign-in with a
 pairing code and a token, the passphrase, listing, paging, sorting and
-filters, downloads, previews, uploads (also resumable ones and name clashes),
+filters, downloads, previews, uploads (also resumable ones, name clashes and a refused one that must not hold up the rest),
 folders, stars, rename, delete, the shared folder, vaults (password, recovery
 key, locking), the Files picker (read and write) and offline copies (which
 must stay encrypted). Take the values from `info.txt`; spaces in the

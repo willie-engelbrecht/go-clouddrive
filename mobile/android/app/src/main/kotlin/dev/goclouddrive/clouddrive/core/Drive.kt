@@ -467,11 +467,13 @@ class Drive private constructor(val ctx: Context) {
 
     /**
      * Uploads the queue. Returns false if some must wait (a locked vault, no
-     * key); throws on network errors. One at a time: the background worker
-     * and the app may both start it.
+     * key). A file that fails stays queued and the rest still go; then the
+     * error is thrown, one worth retrying soon if there is one. One at a
+     * time: the background worker and the app may both start it.
      */
     fun processUploads(): Boolean = synchronized(uploadLock) {
         var all = true
+        var failed: IOException? = null
         for (u in db.uploads()) {
             val src = File(u.file)
             if (!src.exists()) {
@@ -521,11 +523,15 @@ class Drive private constructor(val ctx: Context) {
                 src.delete()
                 db.uploadDone(u.id)
                 emit("uploads")
+            } catch (e: IOException) {
+                Log.w("CloudDrive", "upload ${u.name}: $e")
+                if (failed == null || Workers.permanent(failed) && !Workers.permanent(e)) failed = e
             } finally {
                 cipher.delete()
             }
         }
         emit("changed")
+        failed?.let { throw it }
         return all
     }
 

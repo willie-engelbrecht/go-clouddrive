@@ -77,6 +77,19 @@ class DriveTest {
         assertTrue(docs.toString(), docs.containsAll(listOf("from-phone.txt", "from-phone (1).txt")))
         assertTrue(big.contentEquals(d.decrypted(me, "phone-big.bin").readBytes()))
 
+        // A file the server refuses stays queued and does not hold up the ones after it.
+        d.enqueueUpload(me, "Documents", "..", "refused\n".byteInputStream(), 1_700_000_000_000)
+        d.enqueueUpload(me, "Documents", "after-refused.txt", "still sent\n".byteInputStream(), 1_700_000_000_000)
+        try {
+            d.processUploads(); fail("the refused upload was not reported")
+        } catch (e: ApiException) {
+            assertEquals(400, e.status)
+        }
+        assertEquals("still sent\n", d.decrypted(me, "Documents/after-refused.txt").readText())
+        val left = d.db.uploads()
+        assertEquals(listOf(".."), left.map { it.name })
+        left.forEach { File(it.file).delete(); d.db.uploadDone(it.id) }
+
         // Folders: create, rename, delete; stars follow a rename.
         d.mkdir(me, "", "PhoneDir")
         d.setStar(me, "PhoneDir", true)

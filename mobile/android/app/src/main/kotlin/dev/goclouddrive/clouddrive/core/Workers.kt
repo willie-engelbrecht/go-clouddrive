@@ -62,9 +62,12 @@ object Workers {
         androidx.work.ListenableWorker.Result.success()
     } catch (e: IOException) {
         Log.w("CloudDrive", "$tag: $e")
-        if (e is ApiException && e.status in 400..499 && e.status != 429 && e.status != 408) androidx.work.ListenableWorker.Result.failure()
+        if (permanent(e)) androidx.work.ListenableWorker.Result.failure()
         else androidx.work.ListenableWorker.Result.retry()
     }
+
+    /** Whether the server refused the request, so retrying soon will not help. */
+    fun permanent(e: IOException) = e is ApiException && e.status in 400..499 && e.status != 429 && e.status != 408
 
     class UploadWorker(ctx: Context, p: WorkerParameters) : Worker(ctx, p) {
         override fun doWork() = run("upload") {
