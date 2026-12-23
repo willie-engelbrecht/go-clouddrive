@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -370,8 +371,50 @@ func (b *bucket) put(ctx context.Context, key string, r io.Reader, size int64) e
 	return nil
 }
 
-// putEnc stores the size bytes of r at key, encrypted.
-func (b *bucket) putEnc(ctx context.Context, key string, r io.Reader, size int64) error {
+// retryWaits are the pauses before an upload is tried again after a
+// passing failure (see transient).
+var retryWaits = []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second}
+
+// transient reports whether an upload that failed with err may work if
+// tried again: the storage had a passing fault, such as Backblaze B2's
+// "internal incident" (500), or the connection failed.
+func transient(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	e := minio.ToErrorResponse(err)
+	if e.StatusCode == 0 {
+		return true // no answer from the storage
+	}
+	return e.StatusCode >= 500 || e.StatusCode == http.StatusTooManyRequests || e.Code == "RequestTimeout" || e.Code == "SlowDown"
+}
+
+// putEnc stores the size bytes of r, from where it is now, at key,
+// encrypted. The upload streams, so the S3 client cannot retry it itself:
+// after a passing failure it starts again from r's position.
+func (b *bucket) putEnc(ctx context.Context, key string, r io.ReadSeeker, size int64) error {
+	start, err := r.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	for i := 0; ; i++ {
+		err = b.putEncOnce(ctx, key, r, size)
+		if err == nil || i == len(retryWaits) || !transient(err) {
+			return err
+		}
+		slog.Warn("s3 backup: upload failed, trying again", "key", key, "err", err, "in", retryWaits[i])
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryWaits[i]):
+		}
+		if _, err := r.Seek(start, io.SeekStart); err != nil {
+			return err
+		}
+	}
+}
+
+func (b *bucket) putEncOnce(ctx context.Context, key string, r io.Reader, size int64) error {
 	pr, pw := io.Pipe()
 	go func() {
 		w, err := gcrypto.NewEncryptWriter(pw, b.key)

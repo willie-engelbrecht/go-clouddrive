@@ -26,6 +26,9 @@ type Fake struct {
 	parts   map[string][]byte // of unfinished uploads, by upload id and number
 	Puts    []string          // keys written
 	Fail    func(string) bool // refuses to write a key, if set
+	// Incident, if set, fails a write of a key as Backblaze B2 sometimes
+	// does: 500 InternalError, "internal incident".
+	Incident func(string) bool
 }
 
 // Version is one version of an object.
@@ -153,6 +156,11 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.Add(key, Version{Data: all})
 		fmt.Fprint(w, "<CompleteMultipartUploadResult><Bucket>b</Bucket><ETag>x</ETag></CompleteMultipartUploadResult>")
 	case r.Method == "PUT":
+		if f.Incident != nil && f.Incident(key) {
+			w.WriteHeader(500)
+			fmt.Fprint(w, "<Error><Code>InternalError</Code><Message>internal incident</Message></Error>")
+			return
+		}
 		if f.Fail != nil && f.Fail(key) {
 			fail(403, "AccessDenied")
 			return

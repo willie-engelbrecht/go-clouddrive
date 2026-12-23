@@ -198,6 +198,22 @@ func TestS3Backup(t *testing.T) {
 		t.Fatalf("after a failed backup uploaded %v, state %+v", s3.Puts[puts:], st)
 	}
 
+	// Backblaze sometimes answers "internal incident" (500). Such uploads are
+	// tried again, and the backup succeeds.
+	c.upload("f.txt", 0, []byte("flaky"), 200)
+	incidents := map[string]bool{}
+	s3.Incident = func(k string) bool {
+		first := !incidents[k]
+		incidents[k] = true
+		return first
+	}
+	time.Sleep(1100 * time.Millisecond)
+	st = s3Backup(t, srv, cfg)
+	s3.Incident = nil
+	if len(incidents) != 3 || st.Snapshots[0].Files != 4 {
+		t.Fatalf("after internal incidents on %v: %+v", incidents, st)
+	}
+
 	// The limit stops a backup before it uploads anything.
 	cfg.LimitGB = 0.000001
 	puts = len(s3.Puts)

@@ -69,8 +69,8 @@ var funcs = template.FuncMap{
 		}
 		return math.Min(100, math.Round(float64(a)*1000/float64(b))/10)
 	},
-	"gb":   func(b int64) string { return strconv.FormatFloat(float64(b)/(1<<30), 'f', -1, 64) },
-	"gb10": func(b int64) string { return fmt.Sprintf("%.2f GB", float64(b)/1e9) }, // as storage providers count
+	"gb":    func(b int64) string { return strconv.FormatFloat(float64(b)/(1<<30), 'f', -1, 64) },
+	"gb10":  func(b int64) string { return fmt.Sprintf("%.2f GB", float64(b)/1e9) }, // as storage providers count
 	"saved": saved,
 	"speed": func(b, ms int64) string {
 		if ms <= 0 {

@@ -167,8 +167,10 @@ allowed to list, read, write and delete objects, including old versions.
 **When.** *Daily, at a set time* (server time; set `TZ` in `.env`, for example
 `TZ=Europe/London`, for local time), *Continuously* (a minute after the
 last change, and at most 5 minutes after the first, in the background: clients
-never wait for it), or only with **Back up now**. A failed backup is tried
-again after 15 minutes; the page shows the reason.
+never wait for it), or only with **Back up now**. An upload that fails
+because of a passing fault of the storage (such as Backblaze B2's "internal
+incident") or of the connection is tried again up to 3 times within a minute. A failed
+backup is tried again after 15 minutes; the page shows the reason.
 
 **Encryption.** Clients encrypt file contents with the users' keys. The server
 encrypts everything again with the backup key before it leaves, including the
