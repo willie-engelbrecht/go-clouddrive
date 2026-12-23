@@ -122,10 +122,15 @@ podman-compose up -d --build
 - `DB_HOST` must be reachable from inside the container. For a MySQL server
   on the same host, use the host's IP or `host.containers.internal`, not
   `localhost`.
-- Update with `git pull && podman-compose down && podman-compose up -d --build`.
-  `down` is needed: podman-compose `up -d --build` builds the new image but
-  keeps the running container on the old one. Your data stays in the data
-  folder. View logs with `podman-compose logs -f`.
+- Update with
+  `git pull && podman-compose build && podman-compose down && podman-compose up -d`.
+  The build takes minutes while the old server keeps running; if it fails,
+  nothing is stopped. Then the swap takes seconds, plus any new migrations.
+  `down` is needed: podman-compose `up -d` keeps a running container on its
+  old image. Don't start the new container before the old one stops: run only
+  one server per database. Your data stays in the data folder. Each update
+  leaves the old image behind; remove those with `podman image prune -f`.
+  View logs with `podman-compose logs -f`.
 
 ### Backups
 
