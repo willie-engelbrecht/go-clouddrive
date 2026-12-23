@@ -111,6 +111,11 @@
   if (document.getElementById("c-stored")) {
     charts.stored = lineChart("c-stored", [{ label: "Before compression", color: "--series-1" }, { label: "Stored", color: "--series-2" }], fmtBytes, true);
   }
+  // A doughnut slice's size and share of the whole, such as "1.2 GB (38%)".
+  const slice = (v, data) => {
+    const total = data.reduce((a, b) => a + b, 0);
+    return fmtBytes(v) + (total > 0 ? " (" + Math.round((100 * v) / total) + "%)" : "");
+  };
   charts.comp = new Chart(document.getElementById("c-comp"), {
     type: "doughnut",
     data: { labels: ["Stored", "Saved by compression"], datasets: [{ data: [0, 0],
@@ -118,11 +123,13 @@
     options: {
       responsive: true, maintainAspectRatio: false, animation: false, cutout: "60%",
       plugins: {
-        legend: { position: "right", labels: { boxWidth: 12, color: css("--text-primary") } },
-        tooltip: { callbacks: { label: (c) => {
-          const total = c.dataset.data.reduce((a, b) => a + b, 0);
-          return " " + c.label + ": " + fmtBytes(c.parsed) + (total > 0 ? " (" + Math.round((100 * c.parsed) / total) + "%)" : "");
-        } } },
+        // The legend shows each slice's size and share, as the tooltip does.
+        legend: { position: "right", labels: { boxWidth: 12, color: css("--text-primary"), generateLabels: (chart) =>
+          Chart.overrides.doughnut.plugins.legend.labels.generateLabels(chart).map((l) => {
+            const data = chart.data.datasets[0].data;
+            return { ...l, text: l.text + ": " + slice(data[l.index], data) };
+          }) } },
+        tooltip: { callbacks: { label: (c) => " " + c.label + ": " + slice(c.parsed, c.dataset.data) } },
       },
     },
   });
