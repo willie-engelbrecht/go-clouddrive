@@ -17,6 +17,7 @@ databases and never touch `DB_NAME`.
 | Version history, trash | `TestVersionsAndTrash` | restore an earlier version and a deleted file; expired versions free their storage, live files keep theirs |
 | Recovery key | `TestRecoveryKey`, `TestSealOpen` | sign in without the passphrase; a new key replaces the old one |
 | Passphrase change | `TestChangePassphraseReencrypt` | other devices need the new passphrase; files are re-encrypted |
+| Changed certificate | `TestCertChanged`, `TestCertChangedWhileSyncing` | a certificate that is not the pinned one is reported with its fingerprint, at sign-in and once while syncing; nothing syncs until the user trusts it, and then syncing resumes with the new pin saved |
 | Database character set | `TestLatin1Database` | a database made with a latin1 default (MariaDB before 11.6) is converted to utf8mb4: names like `≤.txt`, `文件.pdf` and emoji are stored, and existing rows read the same |
 | Database backup | `TestBackupRestore` | a dump loads into an empty database with the same rows |
 | Cloud backup | `TestS3Backup`, `TestS3LargeFile`, `TestDue` | everything in the bucket is encrypted with the backup key; another key is refused; snapshots share files; the newest snapshots and the newest of each day are kept; what no snapshot needs is deleted, with its hidden versions; unencrypted backups go; damaged files are reported; a failed backup loses nothing; the limit holds; daily and continuous timing |

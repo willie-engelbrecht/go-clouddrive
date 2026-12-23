@@ -120,29 +120,57 @@ var errCancelled = errors.New("cancelled")
 func (p *guiPrompter) TrustCertificate(fp string, changed bool) bool {
 	ch := make(chan bool, 1)
 	fyne.Do(func() {
-		pretty := strings.ToUpper(fp)
-		var groups []string
-		for i := 0; i < len(pretty); i += 16 {
-			groups = append(groups, pretty[i:min(i+16, len(pretty))])
-		}
-		text := "The server uses a certificate that is not signed by a known authority " +
-			"(for example a self-signed certificate).\n\nOnly continue if this fingerprint matches the one " +
-			"your administrator gave you:"
-		if changed {
-			text = "The server's certificate has changed since this computer last connected. That is expected " +
-				"after the server was reinstalled or got a new certificate; otherwise someone may be " +
-				"intercepting the connection.\n\nOnly continue if this fingerprint matches the one on the " +
-				"server's Install clients page, or the one your administrator gave you:"
-		}
-		msg := widget.NewLabel(text)
-		msg.Wrapping = fyne.TextWrapWord
-		fpLabel := widget.NewLabelWithStyle(strings.Join(groups, "\n"), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 		d := dialog.NewCustomConfirm("Trust this server?", "Trust", "Cancel",
-			container.NewVBox(msg, fpLabel), func(ok bool) { ch <- ok }, p.parent)
+			trustContent(fp, changed), func(ok bool) { ch <- ok }, p.parent)
 		d.Resize(fyne.NewSize(440, 320))
 		d.Show()
 	})
 	return <-ch
+}
+
+// showTrust asks, in a window of its own, whether to trust the server's
+// certificate that syncing found untrusted (core.Client.OnUntrustedCert).
+// Closing the window leaves the certificate untrusted until the next start.
+func (a *App) showTrust(fp string, changed bool) {
+	w := a.fyne.NewWindow("Trust this server?")
+	w.SetIcon(iconResource("app"))
+	trust := widget.NewButton("Trust", func() {
+		w.Close()
+		go func() {
+			if err := a.c.TrustCertificate(fp); err != nil {
+				fyne.Do(func() { a.notify("Go-CloudDrive", "Could not trust the certificate: "+err.Error()) })
+			}
+		}()
+	})
+	trust.Importance = widget.HighImportance
+	w.SetContent(container.NewPadded(container.NewVBox(trustContent(fp, changed),
+		action(container.NewHBox(layoutSpacer(), widget.NewButton("Cancel", w.Close), trust)))))
+	fitHeight(w, 460)
+	w.CenterOnScreen()
+	w.Show()
+	w.RequestFocus()
+}
+
+// trustContent explains a certificate to trust and shows its fingerprint.
+func trustContent(fp string, changed bool) fyne.CanvasObject {
+	pretty := strings.ToUpper(fp)
+	var groups []string
+	for i := 0; i < len(pretty); i += 16 {
+		groups = append(groups, pretty[i:min(i+16, len(pretty))])
+	}
+	text := "The server uses a certificate that is not signed by a known authority " +
+		"(for example a self-signed certificate).\n\nOnly continue if this fingerprint matches the one " +
+		"your administrator gave you:"
+	if changed {
+		text = "The server's certificate has changed since this computer last connected. That is expected " +
+			"after the server was reinstalled or got a new certificate; otherwise someone may be " +
+			"intercepting the connection.\n\nOnly continue if this fingerprint matches the one on the " +
+			"server's Install clients page, or the one your administrator gave you:"
+	}
+	msg := widget.NewLabel(text)
+	msg.Wrapping = fyne.TextWrapWord
+	fpLabel := widget.NewLabelWithStyle(strings.Join(groups, "\n"), fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+	return container.NewVBox(msg, fpLabel)
 }
 
 func (p *guiPrompter) NewPassphrase() (string, error) {

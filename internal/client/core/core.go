@@ -61,6 +61,11 @@ type Client struct {
 
 	// OnStatus is called whenever the status changes.
 	OnStatus func(Status)
+	// OnUntrustedCert is called, on a goroutine of its own and once per
+	// certificate, when the server's certificate is no longer trusted while
+	// signed in: changed if it is not the pinned one, as after a reinstall
+	// of the server. The UI asks the user and calls TrustCertificate.
+	OnUntrustedCert func(fingerprint string, changed bool)
 
 	refreshMu sync.Mutex // one refreshSpaces at a time
 	vaultMu   sync.Mutex // one unlock or lock of vaults at a time
@@ -77,6 +82,11 @@ type Client struct {
 	engine   *syncengine.Engine
 	stopSamp chan struct{}
 	closed   chan struct{}
+
+	// askedMu guards asked; untrusted runs inside requests, some of them
+	// made with mu held.
+	askedMu sync.Mutex
+	asked   string // the certificate OnUntrustedCert was last called for
 }
 
 // Open loads the configuration and local state from dir.
@@ -106,6 +116,7 @@ func Open(dir string, log *slog.Logger) (*Client, error) {
 		}
 		c.api.SetSession(sec.Session)
 		c.api.Counter = c.Stats
+		c.api.OnUntrusted = c.untrusted
 		c.ApplyLimits()
 	}
 	return c, nil
@@ -219,6 +230,7 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 		return err
 	}
 	api.Counter = c.Stats
+	api.OnUntrusted = c.untrusted
 	c.mu.Lock()
 	c.api, c.secrets, c.spaces = api, sec, resp.Spaces
 	c.mu.Unlock()
@@ -226,6 +238,53 @@ func (c *Client) Login(ctx context.Context, serverURL, username, token string, p
 	c.saveSpaces(resp.Spaces)
 	c.Log.Info("signed in", "server", serverURL, "user", username, "device", resp.DeviceID)
 	return nil
+}
+
+// untrusted passes a certificate the server's requests fail on to
+// OnUntrustedCert, the first time it is seen.
+func (c *Client) untrusted(u *apiclient.UntrustedCertError) {
+	c.askedMu.Lock()
+	seen := u.Fingerprint == c.asked
+	c.asked = u.Fingerprint
+	c.askedMu.Unlock()
+	if seen {
+		return
+	}
+	c.Log.Warn("the server's certificate is not trusted", "fingerprint", u.Fingerprint, "changed", u.Changed)
+	if c.OnUntrustedCert != nil {
+		go c.OnUntrustedCert(u.Fingerprint, u.Changed)
+	}
+}
+
+// TrustCertificate pins fingerprint as the server's certificate, after the
+// user accepted it, and syncs again with it.
+func (c *Client) TrustCertificate(fingerprint string) error {
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
+	c.mu.Lock()
+	old := c.api
+	c.mu.Unlock()
+	if old == nil {
+		return ErrNotLoggedIn
+	}
+	api, err := apiclient.New(c.Cfg.ServerURL, fingerprint)
+	if err != nil {
+		return err
+	}
+	api.SetSession(c.secrets.Session)
+	api.Counter = c.Stats
+	api.OnUntrusted = c.untrusted
+	c.Cfg.PinnedCertSHA256 = fingerprint
+	if err := c.Cfg.Save(); err != nil {
+		return err
+	}
+	c.stop()
+	c.mu.Lock()
+	c.api = api
+	c.mu.Unlock()
+	c.ApplyLimits()
+	c.Log.Info("trusting the server's new certificate", "fingerprint", fingerprint)
+	return c.start()
 }
 
 // deviceKey lets the server know this install when it signs in again (see

@@ -88,6 +88,9 @@ type Client struct {
 	hc      *http.Client
 	Counter Counter
 	names   sync.Map // vault id -> *gcrypto.Names, see names.go
+	// OnUntrusted, if set, is called on the request's goroutine when a
+	// request fails with an UntrustedCertError.
+	OnUntrusted func(*UntrustedCertError)
 
 	upLimit, downLimit rateLimit
 }
@@ -183,7 +186,11 @@ func (c *Client) send(req *http.Request) (*http.Response, error) {
 		if changed || errors.As(err, &uae) || errors.As(err, &hne) || errors.As(err, &cie) {
 			fp, ferr := FetchFingerprint(c.base)
 			if ferr == nil {
-				return nil, &UntrustedCertError{Fingerprint: fp, Changed: changed, Err: err}
+				u := &UntrustedCertError{Fingerprint: fp, Changed: changed, Err: err}
+				if c.OnUntrusted != nil {
+					c.OnUntrusted(u)
+				}
+				return nil, u
 			}
 		}
 		return nil, err

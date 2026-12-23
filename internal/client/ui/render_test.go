@@ -120,6 +120,17 @@ func TestRenderWindows(t *testing.T) {
 	}
 	search.SetText("")
 
+	// The question when syncing finds the server's certificate changed.
+	a.showTrust(strings.Repeat("3f9a", 16), true)
+	for _, w := range fa.Driver().AllWindows() {
+		if w.Title() == "Trust this server?" {
+			a.windows["trust"] = w
+		}
+	}
+	if a.windows["trust"] == nil {
+		t.Error("no window asks to trust the changed certificate")
+	}
+
 	out := os.Getenv("GOCD_RENDER_DIR")
 	for name, w := range a.windows {
 		img := w.Canvas().Capture()

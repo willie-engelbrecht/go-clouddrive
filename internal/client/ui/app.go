@@ -87,6 +87,7 @@ func Run(cfgDir string, log *slog.Logger, show string, vault int64) error {
 	}
 	a.buildMenu()
 	c.OnStatus = func(s core.Status) { fyne.Do(func() { a.updateStatus(s) }) }
+	c.OnUntrustedCert = func(fp string, changed bool) { fyne.Do(func() { a.showTrust(fp, changed) }) }
 
 	// First run: start at login by default.
 	if c.Cfg.AutoStart && !platform.AutoStartEnabled() {

@@ -460,8 +460,9 @@ tools installed (not tested yet).
    `openssl x509 -in ~/gocd-data/tls/server.crt -noout -fingerprint -sha256`
    on the server before trusting it. If the server's certificate changes
    later (for example after the server was reinstalled), the client stops
-   connecting: choose **Sign out**, then **Sign in…** again, and it asks you to
-   trust the new certificate.
+   syncing and asks once whether to trust the new certificate. If you cancel,
+   it asks again the next time it starts; until you trust it, nothing is
+   sent to the server.
 3. Choose a passphrase and store the recovery key that is shown. On every
    other computer, enter the same passphrase.
 4. Put files in the sync folder (on Windows: Go-CloudDrive in Explorer's
