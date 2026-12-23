@@ -44,6 +44,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+p+"/keys", a.auth(a.putKeys))
 	mux.HandleFunc("POST "+p+"/keys/change", a.auth(a.changeKeys))
 	mux.HandleFunc("GET "+p+"/spaces/{sid}/old-key-files", a.auth(a.space(false, a.oldKeyFiles)))
+	mux.HandleFunc("GET "+p+"/spaces/{sid}/unchecked-files", a.auth(a.space(false, a.uncheckedFiles)))
 	mux.HandleFunc("GET "+p+"/spaces/{sid}/changes", a.auth(a.space(false, a.changes)))
 	mux.HandleFunc("PUT "+p+"/spaces/{sid}/files", a.auth(a.space(true, a.upload)))
 	mux.HandleFunc("DELETE "+p+"/spaces/{sid}/files", a.auth(a.space(true, a.deleteFile)))
@@ -319,6 +320,22 @@ func (a *API) oldKeyFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// uncheckedFiles lists files uploaded before compression, for a client to
+// compress.
+func (a *API) uncheckedFiles(w http.ResponseWriter, r *http.Request) {
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	out, err := a.Store.UncheckedFiles(r.Context(), spaceOf(r).ID, after, limit)
+	if err != nil {
+		writeDBErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (a *API) changes(w http.ResponseWriter, r *http.Request) {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -357,6 +374,25 @@ func (a *API) uploadMeta(w http.ResponseWriter, r *http.Request) (db.Upload, boo
 		writeErr(w, http.StatusBadRequest, "missing or bad upload headers")
 		return db.Upload{}, false
 	}
+	cipherSize, compression := gcrypto.CipherSize(plainSize), db.CompressionUnchecked
+	switch r.Header.Get(proto.HeaderCompression) {
+	case "": // a client from before compression
+	case "none":
+		compression = db.CompressionNone
+	case "zstd":
+		compression = db.CompressionZstd
+		// Clients compress what shrinks, but judge by the start of a file: allow
+		// zstd's worst case for the rest.
+		n, err := strconv.ParseInt(r.Header.Get(proto.HeaderCipherSize), 10, 64)
+		if err != nil || n < gcrypto.CipherSize(0) || n > gcrypto.CipherSize(plainSize+plainSize/128+1024) {
+			writeErr(w, http.StatusBadRequest, "missing or bad encrypted size")
+			return db.Upload{}, false
+		}
+		cipherSize = n
+	default:
+		writeErr(w, http.StatusBadRequest, "unknown compression")
+		return db.Upload{}, false
+	}
 	if q := sp.Access.OwnerQuota; q > 0 {
 		used, err := a.Store.UsedBytes(r.Context(), sp.Access.OwnerID)
 		if err != nil {
@@ -369,8 +405,8 @@ func (a *API) uploadMeta(w http.ResponseWriter, r *http.Request) (db.Upload, boo
 		}
 	}
 	return db.Upload{SpaceID: sp.ID, UserID: s.UserID, DeviceID: s.DeviceID, Path: p, BaseVersion: base,
-		Size: plainSize, CipherSize: gcrypto.CipherSize(plainSize), MTime: mtime, ContentMAC: mac, CipherSHA256: sha,
-		KeyVersion: keyVersion, Reencrypt: r.Header.Get(proto.HeaderReencrypt) == "1"}, true
+		Size: plainSize, CipherSize: cipherSize, MTime: mtime, ContentMAC: mac, CipherSHA256: sha,
+		KeyVersion: keyVersion, Reencrypt: r.Header.Get(proto.HeaderReencrypt) == "1", Compression: compression}, true
 }
 
 func (a *API) upload(w http.ResponseWriter, r *http.Request) {
@@ -396,7 +432,7 @@ func (a *API) upload(w http.ResponseWriter, r *http.Request) {
 	rec := func(ok bool, n int64, msg string) {
 		a.Store.RecordTransfer(context.WithoutCancel(r.Context()), db.Transfer{UserID: s.UserID,
 			DeviceID: sql.NullInt64{Int64: s.DeviceID, Valid: true}, Direction: "up", Path: p, Bytes: n,
-			DurationMS: time.Since(start).Milliseconds(), OK: ok, Error: msg})
+			PlainBytes: sql.NullInt64{Int64: u.Size, Valid: ok}, DurationMS: time.Since(start).Milliseconds(), OK: ok, Error: msg})
 	}
 
 	vol, err := a.Storage.PickVolume(r.Context(), cipherSize)
@@ -534,7 +570,7 @@ func (a *API) commitUploadSession(w http.ResponseWriter, r *http.Request) {
 	rec := func(ok bool, msg string) {
 		a.Store.RecordTransfer(context.WithoutCancel(r.Context()), db.Transfer{UserID: s.UserID,
 			DeviceID: sql.NullInt64{Int64: s.DeviceID, Valid: true}, Direction: "up", Path: u.Path, Bytes: u.CipherSize,
-			DurationMS: time.Since(u.CreatedAt).Milliseconds(), OK: ok, Error: msg})
+			PlainBytes: sql.NullInt64{Int64: u.Size, Valid: ok}, DurationMS: time.Since(u.CreatedAt).Milliseconds(), OK: ok, Error: msg})
 	}
 	if got := storage.PartSize(part); got != u.CipherSize {
 		writeJSON(w, http.StatusRequestedRangeNotSatisfiable, proto.UploadStatus{ID: u.ID, Received: got})
@@ -615,7 +651,7 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Store.RecordTransfer(context.WithoutCancel(r.Context()), db.Transfer{UserID: s.UserID,
 		DeviceID: sql.NullInt64{Int64: s.DeviceID, Valid: true}, Direction: "down", Path: f.Path, Bytes: n,
-		DurationMS: time.Since(start).Milliseconds(), OK: ok, Error: msg})
+		PlainBytes: sql.NullInt64{Int64: f.Size, Valid: ok}, DurationMS: time.Since(start).Milliseconds(), OK: ok, Error: msg})
 }
 
 func (a *API) deleteFile(w http.ResponseWriter, r *http.Request) {

@@ -316,6 +316,26 @@ func nilIfEmpty(b []byte) any {
 	return b
 }
 
+// UncheckedFiles lists live files of a space uploaded before compression,
+// for a client to convert, by id after afterID.
+func (s *Store) UncheckedFiles(ctx context.Context, spaceID, afterID int64, limit int) ([]proto.FileEntry, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+fileCols+` FROM files WHERE space_id=? AND deleted=0 AND is_dir=0
+		AND compression=? AND id>? ORDER BY id LIMIT ?`, spaceID, CompressionUnchecked, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []proto.FileEntry{}
+	for rows.Next() {
+		f, err := scanFile(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f.FileEntry)
+	}
+	return out, rows.Err()
+}
+
 // OldKeyFiles lists live files of a space encrypted with an older key
 // version than the current one, by id after afterID.
 func (s *Store) OldKeyFiles(ctx context.Context, spaceID, afterID int64, limit int) ([]proto.FileEntry, error) {
@@ -371,18 +391,27 @@ func (s *Store) PruneSpaceKeys(ctx context.Context) (int64, error) {
 
 // ---- files ----
 
-const fileCols = `id, path, is_dir, size, cipher_size, mtime_ms, version, deleted, seq, content_mac, cipher_sha256, blob_id, key_version`
+const fileCols = `id, path, is_dir, size, cipher_size, mtime_ms, version, deleted, seq, content_mac, cipher_sha256, blob_id, key_version,
+	compression`
+
+// Compression of stored content, as the client declared it.
+const (
+	CompressionUnchecked = 0 // uploaded before compression: a client converts it
+	CompressionZstd      = 1
+	CompressionNone      = 2 // stored uncompressed, as it did not shrink
+)
 
 // FileRow is a file entry plus server-only fields.
 type FileRow struct {
 	proto.FileEntry
-	BlobID sql.NullString
+	BlobID      sql.NullString
+	Compression int
 }
 
 func scanFile(row interface{ Scan(...any) error }) (*FileRow, error) {
 	f := &FileRow{}
 	err := row.Scan(&f.ID, &f.Path, &f.IsDir, &f.Size, &f.CipherSize, &f.MTime, &f.Version, &f.Deleted, &f.Seq,
-		&f.ContentMAC, &f.CipherSHA256, &f.BlobID, &f.KeyVersion)
+		&f.ContentMAC, &f.CipherSHA256, &f.BlobID, &f.KeyVersion, &f.Compression)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -481,9 +510,10 @@ func (w *writeTx) put(cur *FileRow, f *FileRow) error {
 	if cur == nil {
 		f.Version = 1
 		res, err := w.tx.ExecContext(w.ctx, `INSERT INTO files(space_id, path, path_hash, is_dir, size, cipher_size, mtime_ms, blob_id,
-			content_mac, cipher_sha256, key_version, version, deleted, seq, modified_by_user, modified_by_device) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)`,
+			content_mac, cipher_sha256, key_version, compression, version, deleted, seq, modified_by_user, modified_by_device)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)`,
 			w.spaceID, f.Path, pathHash(f.Path), f.IsDir, f.Size, f.CipherSize, f.MTime, f.BlobID, f.ContentMAC, f.CipherSHA256,
-			keyVersion(f.KeyVersion), f.Deleted, f.Seq, w.userID, w.devID)
+			keyVersion(f.KeyVersion), f.Compression, f.Deleted, f.Seq, w.userID, w.devID)
 		if err != nil {
 			return err
 		}
@@ -501,16 +531,16 @@ func (w *writeTx) put(cur *FileRow, f *FileRow) error {
 		}
 	} else if cur.BlobID.Valid && cur.BlobID != f.BlobID {
 		if _, err := w.tx.ExecContext(w.ctx, `INSERT INTO file_versions(space_id, path, path_hash, version, size, cipher_size,
-			mtime_ms, blob_id, content_mac, cipher_sha256, key_version, deleted, modified_by_user, modified_by_device)
+			mtime_ms, blob_id, content_mac, cipher_sha256, key_version, compression, deleted, modified_by_user, modified_by_device)
 			SELECT space_id, path, path_hash, version, size, cipher_size, mtime_ms, blob_id, content_mac, cipher_sha256,
-			key_version, ?, modified_by_user, modified_by_device FROM files WHERE id=?`, f.Deleted, cur.ID); err != nil {
+			key_version, compression, ?, modified_by_user, modified_by_device FROM files WHERE id=?`, f.Deleted, cur.ID); err != nil {
 			return err
 		}
 	}
 	_, err := w.tx.ExecContext(w.ctx, `UPDATE files SET is_dir=?, size=?, cipher_size=?, mtime_ms=?, blob_id=?, content_mac=?,
-		cipher_sha256=?, key_version=?, version=?, deleted=?, seq=?, modified_by_user=?, modified_by_device=? WHERE id=?`,
-		f.IsDir, f.Size, f.CipherSize, f.MTime, f.BlobID, f.ContentMAC, f.CipherSHA256, keyVersion(f.KeyVersion), f.Version, f.Deleted, f.Seq,
-		w.userID, w.devID, f.ID)
+		cipher_sha256=?, key_version=?, compression=?, version=?, deleted=?, seq=?, modified_by_user=?, modified_by_device=? WHERE id=?`,
+		f.IsDir, f.Size, f.CipherSize, f.MTime, f.BlobID, f.ContentMAC, f.CipherSHA256, keyVersion(f.KeyVersion), f.Compression, f.Version,
+		f.Deleted, f.Seq, w.userID, w.devID, f.ID)
 	return err
 }
 
@@ -604,6 +634,7 @@ type Upload struct {
 	VolumeID                  int64
 	KeyVersion                int64 // 0: a client from before key versions
 	Reencrypt                 bool  // same content under a new key: keep no version of the old
+	Compression               int   // Compression* constant
 }
 
 // ErrKeyVersion rejects an upload encrypted with a key version the space no
@@ -653,7 +684,8 @@ func (s *Store) CommitUpload(ctx context.Context, u Upload) (*proto.FileEntry, i
 			return err
 		}
 		out = &FileRow{FileEntry: proto.FileEntry{Path: u.Path, Size: u.Size, CipherSize: u.CipherSize, MTime: u.MTime,
-			ContentMAC: u.ContentMAC, CipherSHA256: u.CipherSHA256, KeyVersion: kv}, BlobID: sql.NullString{String: u.BlobID, Valid: true}}
+			ContentMAC: u.ContentMAC, CipherSHA256: u.CipherSHA256, KeyVersion: kv}, BlobID: sql.NullString{String: u.BlobID, Valid: true},
+			Compression: u.Compression}
 		return w.put(cur, out)
 	})
 	if err != nil {
@@ -741,7 +773,7 @@ func (s *Store) Move(ctx context.Context, spaceID, userID, deviceID int64, from,
 				}
 				return ErrConflict
 			}
-			moved := &FileRow{FileEntry: it.FileEntry, BlobID: it.BlobID}
+			moved := &FileRow{FileEntry: it.FileEntry, BlobID: it.BlobID, Compression: it.Compression}
 			moved.Path = dst
 			if err := w.put(cur, moved); err != nil {
 				return err

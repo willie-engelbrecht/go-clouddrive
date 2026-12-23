@@ -33,6 +33,16 @@ func humanBytes(n int64) string {
 
 func humanRate(bps float64) string { return humanBytes(int64(bps)) + "/s" }
 
+// savedText is how much compression saved on a transfer of size bytes sent
+// as sent bytes, such as "62%"; "–" when unknown (records from before
+// compression).
+func savedText(size, sent int64) string {
+	if size <= 0 || sent <= 0 {
+		return "–"
+	}
+	return fmt.Sprintf("%.0f%%", max(0, 100-100*float64(sent)/float64(size)))
+}
+
 // showHistory lists recent uploads and downloads with speeds and times.
 func (a *App) showHistory() {
 	if _, ok := a.windows["history"]; ok {
@@ -40,11 +50,14 @@ func (a *App) showHistory() {
 		return
 	}
 	var all, records []state.Record // records: the rows shown, filtered by the search box
-	headers := []string{"Time", "", "File", "Size", "Speed", "Duration", "Result"}
+	// Size is the file's, Sent what went over the network (compressed and
+	// encrypted), Saved what compression saved.
+	headers := []string{"Time", "", "File", "Size", "Sent", "Saved", "Speed", "Duration", "Result"}
 	// File (column 2) takes the width the others leave (see fitColumns). The
 	// others fit the longest text they show.
 	widths := []float32{textWidth("2006-01-02 15:04:05", false), 18, 0,
-		textWidth("1023.9 MB", false), textWidth("1023.9 MB/s", false), textWidth("59m59.999s", false), textWidth(resultText(state.Record{OK: true}), false)}
+		textWidth("1023.9 MB", false), textWidth("1023.9 MB", false), textWidth("Saved", true),
+		textWidth("1023.9 MB/s", false), textWidth("59m59.999s", false), textWidth(resultText(state.Record{OK: true}), false)}
 
 	table := widget.NewTable(
 		func() (int, int) { return len(records), len(headers) },
@@ -74,15 +87,29 @@ func (a *App) showHistory() {
 				l.SetText(humanBytes(r.Bytes))
 			case 4:
 				l.Alignment = fyne.TextAlignTrailing
-				if r.Duration > 0 {
-					l.SetText(humanRate(float64(r.Bytes) / r.Duration.Seconds()))
+				if r.Sent > 0 {
+					l.SetText(humanBytes(r.Sent))
 				} else {
 					l.SetText("–")
 				}
 			case 5:
 				l.Alignment = fyne.TextAlignTrailing
-				l.SetText(r.Duration.Round(time.Millisecond).String())
+				l.SetText(savedText(r.Bytes, r.Sent))
 			case 6:
+				l.Alignment = fyne.TextAlignTrailing
+				n := r.Sent // network speed
+				if n == 0 {
+					n = r.Bytes
+				}
+				if r.Duration > 0 {
+					l.SetText(humanRate(float64(n) / r.Duration.Seconds()))
+				} else {
+					l.SetText("–")
+				}
+			case 7:
+				l.Alignment = fyne.TextAlignTrailing
+				l.SetText(r.Duration.Round(time.Millisecond).String())
+			case 8:
 				if r.OK {
 					l.Importance = widget.SuccessImportance
 				} else {
@@ -138,11 +165,14 @@ func (a *App) showHistory() {
 	search.OnChanged = func(string) { failure = ""; filter() }
 	load := func() {
 		all = a.c.State.History(2000)
-		var up, down int64
+		var up, down, size, sent int64
 		var nUp, nDown int
 		for _, r := range all {
 			if !r.OK {
 				continue
+			}
+			if r.Sent > 0 {
+				size, sent = size+r.Bytes, sent+r.Sent
 			}
 			if r.Up {
 				up += r.Bytes
@@ -152,8 +182,11 @@ func (a *App) showHistory() {
 				nDown++
 			}
 		}
-		totals = fmt.Sprintf("%d uploads (%s) · %d downloads (%s) · newest first",
-			nUp, humanBytes(up), nDown, humanBytes(down))
+		totals = fmt.Sprintf("%d uploads (%s) · %d downloads (%s)", nUp, humanBytes(up), nDown, humanBytes(down))
+		if sent > 0 {
+			totals += fmt.Sprintf(" · %s sent for %s (compression saved %s)", humanBytes(sent), humanBytes(size), savedText(size, sent))
+		}
+		totals += " · newest first"
 		filter()
 	}
 

@@ -31,7 +31,8 @@ type Record struct {
 	Time     time.Time     `json:"t"`
 	Up       bool          `json:"up"`
 	Path     string        `json:"p"`
-	Bytes    int64         `json:"b"`
+	Bytes    int64         `json:"b"`           // size of the file
+	Sent     int64         `json:"s,omitempty"` // sent or received: compressed and encrypted (0 in older records)
 	Duration time.Duration `json:"d"`
 	OK       bool          `json:"ok"`
 	Err      string        `json:"e,omitempty"`

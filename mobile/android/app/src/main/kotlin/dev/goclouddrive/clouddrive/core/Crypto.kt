@@ -2,6 +2,10 @@ package dev.goclouddrive.clouddrive.core
 
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator
 import org.bouncycastle.crypto.params.Argon2Parameters
+import com.github.luben.zstd.Zstd
+import com.github.luben.zstd.ZstdIOException
+import com.github.luben.zstd.ZstdInputStream
+import com.github.luben.zstd.ZstdOutputStream
 import org.bouncycastle.math.ec.rfc7748.X25519
 import java.io.FilterOutputStream
 import java.io.IOException
@@ -32,6 +36,7 @@ object Crypto {
     const val SALT_SIZE = 16
     const val CHUNK_SIZE = 1 shl 20
     private const val MAGIC = "GCD1"
+    private const val MAGIC_ZSTD = "GCD2" // a zstd stream inside; the magic is authenticated with the header
     private const val PREFIX_SIZE = 7
     private const val WRAPPED_SIZE = 12 + KEY_SIZE + 16
     const val HEADER_SIZE = 4 + WRAPPED_SIZE + PREFIX_SIZE
@@ -101,8 +106,11 @@ object Crypto {
 
     // ---- streams: a header, then 1 MiB chunks of AES-GCM ----
 
-    /** Encrypts what is written to it with a new file key wrapped by spaceKey. Close writes the final chunk. */
-    class EncryptStream(out: OutputStream, spaceKey: ByteArray) : FilterOutputStream(out) {
+    /**
+     * Encrypts what is written to it with a new file key wrapped by spaceKey. Close writes the final chunk.
+     * With compressed, what is written must be a zstd stream (see compressingEncrypt).
+     */
+    class EncryptStream(out: OutputStream, spaceKey: ByteArray, compressed: Boolean = false) : FilterOutputStream(out) {
         private val fileKey = newKey()
         private val header: ByteArray
         private val nonce = ByteArray(12)
@@ -113,7 +121,7 @@ object Crypto {
 
         init {
             val prefix = random(PREFIX_SIZE)
-            header = MAGIC.toByteArray() + wrap(spaceKey, fileKey) + prefix
+            header = (if (compressed) MAGIC_ZSTD else MAGIC).toByteArray() + wrap(spaceKey, fileKey) + prefix
             prefix.copyInto(nonce)
             out.write(header)
         }
@@ -156,8 +164,46 @@ object Crypto {
         nonce[11] = if (final) 1 else 0
     }
 
-    /** Decrypts a stream made by EncryptStream (or the Go client). */
-    class DecryptStream(private val src: InputStream, spaceKey: ByteArray) : InputStream() {
+    /** Compresses with zstd what is written to it, then encrypts it as EncryptStream does. */
+    fun compressingEncrypt(out: OutputStream, spaceKey: ByteArray): OutputStream =
+        ZstdOutputStream(EncryptStream(out, spaceKey, true))
+
+    /** Content worth compressing starts with a sample (its first SAMPLE_SIZE bytes) that zstd shrinks by 3% or more. */
+    const val SAMPLE_SIZE = 1 shl 20
+
+    /** Up to SAMPLE_SIZE bytes from the start of s. */
+    fun sample(s: InputStream): ByteArray {
+        val buf = ByteArray(SAMPLE_SIZE)
+        var n = 0
+        while (n < buf.size) {
+            val r = s.read(buf, n, buf.size - n)
+            if (r < 0) break
+            n += r
+        }
+        return buf.copyOf(n)
+    }
+
+    fun compressible(sample: ByteArray): Boolean =
+        sample.isNotEmpty() && Zstd.compress(sample).size <= sample.size.toLong() * 97 / 100
+
+    /** Decrypts a stream made by EncryptStream or compressingEncrypt (or the Go client). */
+    class DecryptStream(src: InputStream, spaceKey: ByteArray) : InputStream() {
+        private val raw = ChunkReader(src, spaceKey)
+        private val inner: InputStream = if (raw.compressed) ZstdInputStream(raw) else raw
+
+        override fun read(): Int = guard { inner.read() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = guard { inner.read(b, off, len) }
+        override fun close() = inner.close()
+
+        // Bad zstd data inside an authentic stream cannot happen; report it as corrupt.
+        private inline fun guard(f: () -> Int): Int = try {
+            f()
+        } catch (e: ZstdIOException) {
+            throw CorruptException()
+        }
+    }
+
+    private class ChunkReader(private val src: InputStream, spaceKey: ByteArray) : InputStream() {
         private val header = ByteArray(HEADER_SIZE)
         private val fileKey: ByteArray
         private val nonce = ByteArray(12)
@@ -167,10 +213,15 @@ object Crypto {
         private var out = ByteArray(0)
         private var pos = 0
         private var done = false
+        val compressed: Boolean
 
         init {
             if (readFull(header, 0, HEADER_SIZE) != HEADER_SIZE) throw CorruptException()
-            if (String(header, 0, 4) != MAGIC) throw CorruptException()
+            compressed = when (String(header, 0, 4)) {
+                MAGIC -> false
+                MAGIC_ZSTD -> true
+                else -> throw CorruptException()
+            }
             fileKey = unwrap(spaceKey, header.copyOfRange(4, 4 + WRAPPED_SIZE))
             header.copyInto(nonce, 0, 4 + WRAPPED_SIZE, HEADER_SIZE)
         }

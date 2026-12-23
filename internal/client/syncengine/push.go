@@ -113,12 +113,17 @@ func (e *Engine) upload(sp *space, rel string, l localInfo, idx state.Entry, kno
 	key := sp.keys[sp.kv]
 	mac := gcrypto.NewContentMAC(gcrypto.MACKey(key))
 	sha := sha256.New()
-	enc, err := gcrypto.NewEncryptWriter(io.MultiWriter(tmp, sha), key)
+	sample, err := readSample(src)
 	if err != nil {
 		src.Close()
 		return err
 	}
-	n, err := io.Copy(io.MultiWriter(enc, mac), src)
+	enc, err := newContentWriter(io.MultiWriter(tmp, sha), key, sample)
+	if err != nil {
+		src.Close()
+		return err
+	}
+	n, err := io.Copy(io.MultiWriter(enc, mac), sampled(sample, src))
 	src.Close()
 	if err != nil {
 		return err
@@ -137,7 +142,7 @@ func (e *Engine) upload(sp *space, rel string, l localInfo, idx state.Entry, kno
 		idx.Size, idx.MTimeNs = l.size, l.mtimeNs
 		return e.st.Put(sp.id, rel, idx)
 	}
-	cipherSize := gcrypto.CipherSize(n)
+	cipherSize := enc.size()
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
@@ -147,14 +152,14 @@ func (e *Engine) upload(sp *space, rel string, l localInfo, idx state.Entry, kno
 	}
 	entry, err := e.api.Upload(e.ctx, sp.id, apiclient.UploadInfo{
 		Path: rel, BaseVersion: base, PlainSize: n, CipherSize: cipherSize, MTime: l.mtimeNs / 1e6,
-		ContentMAC: macHex, CipherSHA256: hex.EncodeToString(sha.Sum(nil)), KeyVersion: sp.kv,
+		ContentMAC: macHex, CipherSHA256: hex.EncodeToString(sha.Sum(nil)), KeyVersion: sp.kv, Compression: enc.compression,
 	}, tmp)
 	if apiclient.StatusOf(err) == http.StatusConflict {
 		// Someone else changed it first; the pull resolves the conflict.
 		e.requestPull(sp)
 		return nil
 	}
-	e.record(sp, true, rel, n, time.Since(start), err)
+	e.record(sp, true, rel, n, cipherSize, time.Since(start), err)
 	if err != nil {
 		return err
 	}
@@ -171,8 +176,10 @@ func (e *Engine) tmpDir(sp *space) string {
 	return d
 }
 
-func (e *Engine) record(sp *space, up bool, rel string, n int64, d time.Duration, err error) {
-	r := state.Record{Time: time.Now(), Up: up, Path: sp.show(rel), Bytes: n, Duration: d, OK: err == nil}
+// record adds a transfer to the history: n bytes of the file, sent as
+// sent bytes (compressed and encrypted).
+func (e *Engine) record(sp *space, up bool, rel string, n, sent int64, d time.Duration, err error) {
+	r := state.Record{Time: time.Now(), Up: up, Path: sp.show(rel), Bytes: n, Sent: sent, Duration: d, OK: err == nil}
 	if err != nil {
 		r.Err = sp.hide(err).Error()
 	}

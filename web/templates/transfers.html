@@ -1,22 +1,25 @@
 {{define "content"}}
 <div class="card">
   <form method="get" action="/admin/transfers" class="row xfer-bar">
-    <p class="muted">{{if .Data.Q}}Latest {{len .Data.Transfers}} transfers of files matching “{{.Data.Q}}” · <a href="/admin/transfers">show all</a>{{else}}Latest 500 transfers.{{end}}</p>
+    <p class="muted">{{if .Data.Q}}Latest {{len .Data.Transfers}} transfers of files matching “{{.Data.Q}}” · <a href="/admin/transfers">show all</a>{{else}}Latest 500 transfers.{{end}}
+      {{if .Data.Sent}}{{bytes .Data.Plain}} of files sent as {{bytes .Data.Sent}}: compression saved {{saved .Data.Plain .Data.Sent}}.{{end}}</p>
     <input type="search" name="q" value="{{.Data.Q}}" placeholder="Search file names" aria-label="Search file names">
   </form>
   <table class="xfers">
-    <colgroup><col class="c-time"><col class="c-user"><col class="c-dev"><col class="c-dir"><col><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-res"></colgroup>
-    <thead><tr><th>Time</th><th>User</th><th>Device</th><th>Direction</th><th>Path</th><th class="num">Size</th><th class="num">Duration</th><th class="num">Speed</th><th>Result</th></tr></thead>
+    <colgroup><col class="c-time"><col class="c-user"><col class="c-dev"><col class="c-dir"><col><col class="c-num"><col class="c-num"><col class="c-pct"><col class="c-num"><col class="c-num"><col class="c-res"></colgroup>
+    <thead><tr><th>Time</th><th>User</th><th>Device</th><th>Direction</th><th>Path</th><th class="num" title="Size of the file">Size</th><th class="num" title="Sent over the network: compressed and encrypted">Sent</th><th class="num" title="Saved by compression">Saved</th><th class="num">Duration</th><th class="num">Speed</th><th>Result</th></tr></thead>
     <tbody>
     {{range .Data.Transfers}}
     <tr class="{{if eq .Direction "up"}}up{{else}}down{{end}}">
       <td>{{datetime .TS}}</td><td>{{.Username}}</td><td>{{if .DeviceName.Valid}}{{.DeviceName.String}}{{end}}</td>
       <td>{{if eq .Direction "up"}}↑ upload{{else}}↓ download{{end}}</td>
-      <td class="mono" title="{{.Path}}">{{.Path}}</td><td class="num">{{bytes .Bytes}}</td>
+      <td class="mono" title="{{.Path}}">{{.Path}}</td>
+      <td class="num">{{if .PlainBytes.Valid}}{{bytes .PlainBytes.Int64}}{{else}}–{{end}}</td><td class="num">{{bytes .Bytes}}</td>
+      <td class="num">{{if .PlainBytes.Valid}}{{saved .PlainBytes.Int64 .Bytes}}{{else}}–{{end}}</td>
       <td class="num">{{.DurationMS}} ms</td><td class="num">{{speed .Bytes .DurationMS}}</td>
       <td>{{if .OK}}<span class="badge good">ok</span>{{else}}<span class="badge bad" title="{{.Error}}">failed</span>{{end}}</td>
     </tr>
-    {{else}}<tr><td colspan="9" class="muted">{{if .Data.Q}}No transfers of files matching “{{.Data.Q}}”.{{else}}No transfers yet.{{end}}</td></tr>{{end}}
+    {{else}}<tr><td colspan="11" class="muted">{{if .Data.Q}}No transfers of files matching “{{.Data.Q}}”.{{else}}No transfers yet.{{end}}</td></tr>{{end}}
     </tbody>
   </table>
 </div>

@@ -34,7 +34,8 @@ databases and never touch `DB_NAME`.
 | Windows of the client | `TestRenderWindows` | every window renders (`GOCD_RENDER_DIR=DIR` saves screenshots) |
 | Known devices | `TestDeviceKey` (server and client) | signing in again with the same device key keeps the device and ends its old sessions; another key or none is a new device; signing out takes it off the list |
 | Phone pairing | `TestPairing`, `TestPairURL` | a pairing code needs a signed-in user, works once, for its own user and only until it expires; the QR link holds server, user, code and certificate pin |
-| Android crypto | `TestWriteVectors`, `TestKotlinVectors`, `CryptoTest` | the app's Kotlin crypto reads what Go writes and Go reads what Kotlin writes: keys, streams, MACs, sealed keys, vault keys, recovery keys, vault names |
+| Compression | `TestCompressedRoundTrip`, `TestCompressedTamper`, `TestCompression` (server and client) | compressed streams decrypt, uncompressed ones still do; relabelled, changed or cut streams are refused; the server records each file's compression and keeps it in versions, restores and resumable uploads; incompressible files are stored as they are; older files are compressed in place without a new version or downloads on other computers; history and the Transfers page show the sizes |
+| Android crypto | `TestWriteVectors`, `TestKotlinVectors`, `CryptoTest` | the app's Kotlin crypto reads what Go writes and Go reads what Kotlin writes: keys, streams (compressed too), MACs, sealed keys, vault keys, recovery keys, vault names |
 | Android app | `DriveTest` (on a phone, against `TestMobileHarness`) | pairing, passphrase, listing, sorting, filters, downloads, previews, uploads, folders, stars, rename, delete, a shared folder, vaults, the Files picker, offline copies stay encrypted |
 
 The Android tests run separately; [mobile/README.md](mobile/README.md#testing) has the commands.
@@ -245,9 +246,21 @@ test server, and a phone with the app installed.
     lock prompt first; cancelling leaves it off. Close the app and open it.
     *Expect:* "Cloud Drive is locked" until you pass the prompt. Leave it for
     under a minute and come back: no prompt; for over a minute: the prompt.
+13. Upload a text file and a photo from the phone. *Expect:* on the Transfers
+    page the text file was sent much smaller than its size and the photo was not;
+    both open on a computer.
+
+### 13. Compression
+
+1. Copy a folder of text files and a few photos into the sync folder on **A1**.
+   *Expect:* in **History** the text files show a saving and the photos about 0%;
+   the dashboard's **Compression** tile shows the saving, and the files open on **A2**.
+2. On a server with files from before compression, start a client of this version.
+   *Expect:* the tile's count of files waiting to be compressed goes down to 0,
+   no versions are added to their history, and **A2** downloads nothing.
 
 ### Upgrading
 
 1. Back up the database, then upgrade the server only. *Expect:* migration
-   `0006` to `0009` run, and clients of the previous version keep syncing.
+   `0006` to `0010` run, and clients of the previous version keep syncing.
 2. Let the clients update. *Expect:* nothing is downloaded or uploaded again.

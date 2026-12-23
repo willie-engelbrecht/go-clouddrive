@@ -238,6 +238,7 @@ func (e *Engine) Start() {
 	e.goLoop(e.pingLoop)
 	e.goLoop(e.statusLoop)
 	e.goLoop(e.reencryptLoop)
+	e.goLoop(e.compressLoop)
 	e.goLoop(func() {
 		// Scan the local folder once the server's state is known, so
 		// files that exist on both sides are matched, not conflicted.

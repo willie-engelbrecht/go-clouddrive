@@ -3,6 +3,8 @@ package dev.goclouddrive.clouddrive.core
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.fail
 import org.junit.Test
@@ -74,6 +76,32 @@ class CryptoTest {
     }
 
     @Test
+    fun compressed() {
+        val key = Crypto.newKey()
+        val text = plain(3 * Crypto.CHUNK_SIZE + 7)
+        val random = Crypto.random(2 * Crypto.CHUNK_SIZE + 3) // compressed, still more than one chunk
+        for (data in listOf(ByteArray(0), byteArrayOf(1), text, random)) {
+            val out = ByteArrayOutputStream()
+            Crypto.compressingEncrypt(out, key).use { it.write(data) }
+            val ct = out.toByteArray()
+            assertEquals("GCD2", String(ct, 0, 4))
+            assertArrayEquals("size ${data.size}", data, Crypto.DecryptStream(ByteArrayInputStream(ct), key).readBytes())
+            if (data === text) assertTrue("text compresses", ct.size < data.size / 20)
+            // The magic is authenticated: relabelled as uncompressed, the stream is refused; so is truncation.
+            for (bad in listOf(ct.clone().also { b -> b[3] = '1'.code.toByte() }, ct.copyOf(ct.size - 1))) {
+                try {
+                    Crypto.DecryptStream(ByteArrayInputStream(bad), key).readBytes(); fail("bad stream accepted")
+                } catch (e: CorruptException) {
+                }
+            }
+        }
+        assertTrue(Crypto.compressible(Crypto.sample(ByteArrayInputStream(text))))
+        assertEquals(Crypto.SAMPLE_SIZE, Crypto.sample(ByteArrayInputStream(text)).size)
+        assertFalse(Crypto.compressible(Crypto.sample(ByteArrayInputStream(random))))
+        assertFalse(Crypto.compressible(ByteArray(0)))
+    }
+
+    @Test
     fun seal() {
         val o = v.getJSONObject("seal")
         assertArrayEquals(h(o, "pub"), Crypto.publicKey(h(o, "priv")))
@@ -119,12 +147,15 @@ class CryptoTest {
         val size = Crypto.CHUNK_SIZE + 9
         val out = ByteArrayOutputStream()
         Crypto.EncryptStream(out, spaceKey).use { it.write(plain(size)) }
+        val zout = ByteArrayOutputStream()
+        Crypto.compressingEncrypt(zout, spaceKey).use { it.write(plain(size)) }
         val (pub, priv) = Crypto.newKeyPair()
         val names = Crypto.Names(spaceKey)
         val j = JSONObject()
             .put("Passphrase", "kotlin pass").put("Salt", Crypto.hex(salt))
             .put("Wrapped", Crypto.hex(Crypto.wrap(Crypto.deriveKEK("kotlin pass", salt), key)))
-            .put("SpaceKey", Crypto.hex(spaceKey)).put("Stream", Crypto.hex(out.toByteArray())).put("Size", size)
+            .put("SpaceKey", Crypto.hex(spaceKey)).put("Stream", Crypto.hex(out.toByteArray()))
+            .put("StreamZstd", Crypto.hex(zout.toByteArray())).put("Size", size)
             .put("Sealed", Crypto.hex(Crypto.seal(pub, key))).put("Priv", Crypto.hex(priv))
             .put("Password", "vault pw").put("Locked", Crypto.hex(Crypto.lockKey("vault pw", key)))
             .put("Key", Crypto.hex(key))

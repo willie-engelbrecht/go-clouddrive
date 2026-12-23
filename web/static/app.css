@@ -139,13 +139,14 @@ form.inline { display: inline; }
 .xfer-bar { justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .xfer-bar p { margin: 0; }
 .xfer-bar input { width: 280px; }
-.xfers { table-layout: fixed; min-width: 1050px; }
-.xfers .c-time { width: 165px; }
-.xfers .c-user { width: 100px; }
-.xfers .c-dev { width: 190px; }
-.xfers .c-dir { width: 110px; }
-.xfers .c-num { width: 95px; }
-.xfers .c-res { width: 80px; }
+.xfers { table-layout: fixed; min-width: 1100px; }
+.xfers .c-time { width: 155px; }
+.xfers .c-user { width: 90px; }
+.xfers .c-dev { width: 130px; }
+.xfers .c-dir { width: 105px; }
+.xfers .c-num { width: 90px; }
+.xfers .c-pct { width: 60px; }
+.xfers .c-res { width: 70px; }
 .xfers td { padding: 4px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xfers tr.up:nth-child(odd) td { background: var(--up-1); }
 .xfers tr.up:nth-child(even) td { background: var(--up-2); }

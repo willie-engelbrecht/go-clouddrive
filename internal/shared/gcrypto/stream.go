@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // Encrypted file layout:
@@ -16,9 +18,14 @@ import (
 // Chunk nonce = prefix(7) || chunk counter (4, big endian) || final flag (1).
 // The header is the additional data of every chunk. The final flag means a
 // truncated file, or chunks that were reordered, fail to decrypt.
+//
+// With magic "GCD2" the encrypted bytes are a zstd stream of the content:
+// compressed, then encrypted. The magic is part of the header, so it is
+// authenticated like the rest.
 const (
 	ChunkSize   = 1 << 20
 	magic       = "GCD1"
+	magicZstd   = "GCD2"
 	prefixSize  = 7
 	wrappedSize = 12 + KeySize + 16
 	HeaderSize  = len(magic) + wrappedSize + prefixSize
@@ -29,7 +36,8 @@ const (
 // truncated.
 var ErrCorrupt = errors.New("gcrypto: encrypted data is corrupt or truncated")
 
-// CipherSize returns the encrypted size of a plaintext of the given size.
+// CipherSize returns the encrypted size of a plaintext of the given size
+// (not compressed).
 func CipherSize(plain int64) int64 {
 	chunks := (plain + ChunkSize - 1) / ChunkSize
 	if chunks == 0 {
@@ -52,6 +60,39 @@ type encWriter struct {
 // with a fresh file key wrapped by spaceKey. Close must be called to write
 // the final chunk; it does not close dst.
 func NewEncryptWriter(dst io.Writer, spaceKey []byte) (io.WriteCloser, error) {
+	return newEncWriter(dst, spaceKey, magic)
+}
+
+// NewCompressingEncryptWriter is NewEncryptWriter for content that is
+// compressed with zstd before it is encrypted. NewDecryptReader
+// decompresses it again.
+func NewCompressingEncryptWriter(dst io.Writer, spaceKey []byte) (io.WriteCloser, error) {
+	enc, err := newEncWriter(dst, spaceKey, magicZstd)
+	if err != nil {
+		return nil, err
+	}
+	zw, err := zstd.NewWriter(enc, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		return nil, err
+	}
+	return &zstdWriter{zw, enc}, nil
+}
+
+type zstdWriter struct {
+	zw  *zstd.Encoder
+	enc *encWriter
+}
+
+func (w *zstdWriter) Write(p []byte) (int, error) { return w.zw.Write(p) }
+
+func (w *zstdWriter) Close() error {
+	if err := w.zw.Close(); err != nil {
+		return err
+	}
+	return w.enc.Close()
+}
+
+func newEncWriter(dst io.Writer, spaceKey []byte, magic string) (*encWriter, error) {
 	fileKey := NewKey()
 	wrapped, err := Wrap(spaceKey, fileKey)
 	if err != nil {
@@ -125,14 +166,16 @@ type decReader struct {
 }
 
 // NewDecryptReader returns a reader yielding the plaintext of an encrypted
-// stream. Reads fail with ErrCorrupt if the data was modified or truncated.
+// stream, decompressed if it was compressed. Reads fail with ErrCorrupt if
+// the data was modified or truncated.
 func NewDecryptReader(src io.Reader, spaceKey []byte) (io.Reader, error) {
 	r := &decReader{src: bufio.NewReaderSize(src, 64*1024), in: make([]byte, ChunkSize+tagSize)}
 	r.header = make([]byte, HeaderSize)
 	if _, err := io.ReadFull(r.src, r.header); err != nil {
 		return nil, ErrCorrupt
 	}
-	if string(r.header[:len(magic)]) != magic {
+	compressed := string(r.header[:len(magic)]) == magicZstd
+	if !compressed && string(r.header[:len(magic)]) != magic {
 		return nil, ErrCorrupt
 	}
 	fileKey, err := Unwrap(spaceKey, r.header[len(magic):len(magic)+wrappedSize])
@@ -143,7 +186,57 @@ func NewDecryptReader(src io.Reader, spaceKey []byte) (io.Reader, error) {
 		return nil, err
 	}
 	copy(r.nonce[:], r.header[len(magic)+wrappedSize:])
-	return r, nil
+	if !compressed {
+		return r, nil
+	}
+	rec := &errRecorder{r: r}
+	zr, err := zstd.NewReader(rec, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		return nil, err
+	}
+	return &zstdReader{zr: zr, src: rec}, nil
+}
+
+// zstdReader decompresses the plaintext of a "GCD2" stream. Errors of the
+// encrypted stream (a broken download, ErrCorrupt) come through unchanged;
+// a bad zstd stream, which only the key holder could have written, is
+// reported as ErrCorrupt.
+type zstdReader struct {
+	zr  *zstd.Decoder
+	src *errRecorder
+	err error
+}
+
+func (r *zstdReader) Read(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	n, err := r.zr.Read(p)
+	if err != nil {
+		if err != io.EOF {
+			err = ErrCorrupt
+			if r.src.err != nil {
+				err = r.src.err
+			}
+		}
+		r.err = err
+		r.zr.Close()
+	}
+	return n, err
+}
+
+// errRecorder remembers the last error other than io.EOF its reader returned.
+type errRecorder struct {
+	r   io.Reader
+	err error
+}
+
+func (e *errRecorder) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF {
+		e.err = err
+	}
+	return n, err
 }
 
 func (r *decReader) Read(p []byte) (int, error) {

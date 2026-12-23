@@ -141,7 +141,8 @@ type Transfer struct {
 	DeviceName sql.NullString
 	Direction  string
 	Path       string
-	Bytes      int64
+	Bytes      int64         // as sent: compressed and encrypted
+	PlainBytes sql.NullInt64 // before compression (and encryption), when known
 	DurationMS int64
 	OK         bool
 	Error      string
@@ -155,15 +156,15 @@ func (s *Store) RecordTransfer(ctx context.Context, t Transfer) {
 	if len(t.Error) > 255 {
 		t.Error = t.Error[:255]
 	}
-	s.DB.ExecContext(ctx, `INSERT INTO transfers(user_id, device_id, direction, path, bytes, duration_ms, ok, error) VALUES (?,?,?,?,?,?,?,?)`,
-		t.UserID, dev, t.Direction, t.Path, t.Bytes, t.DurationMS, t.OK, t.Error)
+	s.DB.ExecContext(ctx, `INSERT INTO transfers(user_id, device_id, direction, path, bytes, plain_bytes, duration_ms, ok, error)
+		VALUES (?,?,?,?,?,?,?,?,?)`, t.UserID, dev, t.Direction, t.Path, t.Bytes, t.PlainBytes, t.DurationMS, t.OK, t.Error)
 }
 
 // ListTransfers returns the latest transfers, newest first; with search, only
 // those whose path contains it (ignoring case).
 func (s *Store) ListTransfers(ctx context.Context, limit int, search string) ([]Transfer, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT t.ts, t.user_id, COALESCE(u.username,'?'), t.device_id, d.name, t.direction, t.path,
-		t.bytes, t.duration_ms, t.ok, t.error
+		t.bytes, t.plain_bytes, t.duration_ms, t.ok, t.error
 		FROM transfers t LEFT JOIN users u ON u.id=t.user_id LEFT JOIN devices d ON d.id=t.device_id
 		WHERE LOWER(t.path) LIKE LOWER(?) ORDER BY t.id DESC LIMIT ?`, "%"+likeEscape(search)+"%", limit)
 	if err != nil {
@@ -174,7 +175,7 @@ func (s *Store) ListTransfers(ctx context.Context, limit int, search string) ([]
 	for rows.Next() {
 		var t Transfer
 		if err := rows.Scan(&t.TS, &t.UserID, &t.Username, &t.DeviceID, &t.DeviceName, &t.Direction, &t.Path, &t.Bytes,
-			&t.DurationMS, &t.OK, &t.Error); err != nil {
+			&t.PlainBytes, &t.DurationMS, &t.OK, &t.Error); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -192,21 +193,27 @@ type MinuteMetrics struct {
 	AvgLatencyMS *float64  `json:"avg_latency_ms"`
 	FilesTotal   int64     `json:"files_total"`
 	StoredBytes  int64     `json:"stored_bytes"`
+	// The current files before compression and as stored.
+	FilesPlainBytes  int64 `json:"files_plain_bytes"`
+	FilesStoredBytes int64 `json:"files_stored_bytes"`
 }
 
 func (s *Store) InsertMetrics(ctx context.Context, m MinuteMetrics) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO metrics_minute(ts, bytes_in, bytes_out, requests, uploads, downloads, avg_latency_ms, files_total, stored_bytes)
-		VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE bytes_in=bytes_in+VALUES(bytes_in), bytes_out=bytes_out+VALUES(bytes_out),
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO metrics_minute(ts, bytes_in, bytes_out, requests, uploads, downloads, avg_latency_ms, files_total, stored_bytes,
+		files_plain_bytes, files_stored_bytes)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE bytes_in=bytes_in+VALUES(bytes_in), bytes_out=bytes_out+VALUES(bytes_out),
 		requests=requests+VALUES(requests), uploads=uploads+VALUES(uploads), downloads=downloads+VALUES(downloads),
-		avg_latency_ms=VALUES(avg_latency_ms), files_total=VALUES(files_total), stored_bytes=VALUES(stored_bytes)`,
-		m.TS.UTC(), m.BytesIn, m.BytesOut, m.Requests, m.Uploads, m.Downloads, m.AvgLatencyMS, m.FilesTotal, m.StoredBytes)
+		avg_latency_ms=VALUES(avg_latency_ms), files_total=VALUES(files_total), stored_bytes=VALUES(stored_bytes),
+		files_plain_bytes=VALUES(files_plain_bytes), files_stored_bytes=VALUES(files_stored_bytes)`,
+		m.TS.UTC(), m.BytesIn, m.BytesOut, m.Requests, m.Uploads, m.Downloads, m.AvgLatencyMS, m.FilesTotal, m.StoredBytes,
+		m.FilesPlainBytes, m.FilesStoredBytes)
 	return err
 }
 
 // MetricsSince returns per-minute metrics after since, oldest first.
 func (s *Store) MetricsSince(ctx context.Context, since time.Time) ([]MinuteMetrics, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT ts, bytes_in, bytes_out, requests, uploads, downloads, avg_latency_ms, files_total, stored_bytes
-		FROM metrics_minute WHERE ts>=? ORDER BY ts`, since.UTC())
+	rows, err := s.DB.QueryContext(ctx, `SELECT ts, bytes_in, bytes_out, requests, uploads, downloads, avg_latency_ms, files_total, stored_bytes,
+		files_plain_bytes, files_stored_bytes FROM metrics_minute WHERE ts>=? ORDER BY ts`, since.UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +222,8 @@ func (s *Store) MetricsSince(ctx context.Context, since time.Time) ([]MinuteMetr
 	for rows.Next() {
 		var m MinuteMetrics
 		var lat sql.NullFloat64
-		if err := rows.Scan(&m.TS, &m.BytesIn, &m.BytesOut, &m.Requests, &m.Uploads, &m.Downloads, &lat, &m.FilesTotal, &m.StoredBytes); err != nil {
+		if err := rows.Scan(&m.TS, &m.BytesIn, &m.BytesOut, &m.Requests, &m.Uploads, &m.Downloads, &lat, &m.FilesTotal, &m.StoredBytes,
+			&m.FilesPlainBytes, &m.FilesStoredBytes); err != nil {
 			return nil, err
 		}
 		if lat.Valid {
@@ -231,6 +239,10 @@ type Totals struct {
 	StoredPlain, StoredCipher   int64
 	BytesIn, BytesOut           int64
 	Uploads, Downloads          int64
+	// The current files as stored (compressed and encrypted; StoredPlain is
+	// their size before), and how many of them are not compressed yet
+	// because they were uploaded before compression.
+	FilesStored, FilesUnchecked int64
 }
 
 func (s *Store) Totals(ctx context.Context) (*Totals, error) {
@@ -245,8 +257,11 @@ func (s *Store) Totals(ctx context.Context) (*Totals, error) {
 		(SELECT COALESCE(SUM(bytes_in),0) FROM metrics_minute),
 		(SELECT COALESCE(SUM(bytes_out),0) FROM metrics_minute),
 		(SELECT COALESCE(SUM(uploads),0) FROM metrics_minute),
-		(SELECT COALESCE(SUM(downloads),0) FROM metrics_minute)`).
-		Scan(&t.Users, &t.Devices, &t.Files, &t.Dirs, &t.StoredPlain, &t.StoredCipher, &t.BytesIn, &t.BytesOut, &t.Uploads, &t.Downloads)
+		(SELECT COALESCE(SUM(downloads),0) FROM metrics_minute),
+		(SELECT COALESCE(SUM(cipher_size),0) FROM files WHERE deleted=0 AND is_dir=0),
+		(SELECT COUNT(*) FROM files WHERE deleted=0 AND is_dir=0 AND compression=0)`).
+		Scan(&t.Users, &t.Devices, &t.Files, &t.Dirs, &t.StoredPlain, &t.StoredCipher, &t.BytesIn, &t.BytesOut, &t.Uploads, &t.Downloads,
+			&t.FilesStored, &t.FilesUnchecked)
 	return t, err
 }
 
@@ -333,9 +348,11 @@ func (s *Store) DeviceTotals(ctx context.Context, deviceID int64) (*Totals, erro
 		(SELECT COALESCE(SUM(bytes_in),0) FROM device_metrics_minute WHERE device_id=?),
 		(SELECT COALESCE(SUM(bytes_out),0) FROM device_metrics_minute WHERE device_id=?),
 		(SELECT COALESCE(SUM(uploads),0) FROM device_metrics_minute WHERE device_id=?),
-		(SELECT COALESCE(SUM(downloads),0) FROM device_metrics_minute WHERE device_id=?)`,
-		deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID).
-		Scan(&t.Files, &t.Dirs, &t.StoredPlain, &t.StoredCipher, &t.BytesIn, &t.BytesOut, &t.Uploads, &t.Downloads)
+		(SELECT COALESCE(SUM(downloads),0) FROM device_metrics_minute WHERE device_id=?),
+		(SELECT COUNT(*) `+userFiles+` AND f.is_dir=0 AND f.compression=0)`,
+		deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID).
+		Scan(&t.Files, &t.Dirs, &t.StoredPlain, &t.StoredCipher, &t.BytesIn, &t.BytesOut, &t.Uploads, &t.Downloads, &t.FilesUnchecked)
+	t.FilesStored = t.StoredCipher // the user's current files
 	return t, err
 }
 

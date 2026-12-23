@@ -52,7 +52,7 @@ func (e *Engine) reencryptSpace(sp *space) {
 			if paused || e.ctx.Err() != nil {
 				return
 			}
-			if err := e.reencrypt(sp, en); err != nil {
+			if err := e.rewrite(sp, en, "re-encrypted"); err != nil {
 				e.log.Warn("re-encrypt", "path", sp.show(en.Path), "err", sp.hide(err))
 			}
 		}
@@ -69,8 +69,11 @@ func (e *Engine) setReencrypting(on bool) {
 	}
 }
 
-// reencrypt moves one file to the current key version.
-func (e *Engine) reencrypt(sp *space, en proto.FileEntry) error {
+// rewrite stores one file again in the current form: encrypted with the
+// current key version and compressed if that saves space. It serves the
+// re-encryption and the compression of files uploaded before compression;
+// what says which, for the log.
+func (e *Engine) rewrite(sp *space, en proto.FileEntry, what string) error {
 	unlock := e.locks.lock(sp.lockKey(en.Path))
 	defer unlock()
 	oldKey, err := sp.keyFor(en.KeyVersion)
@@ -99,11 +102,15 @@ func (e *Engine) reencrypt(sp *space, en proto.FileEntry) error {
 	if err != nil {
 		return err
 	}
-	enc, err := gcrypto.NewEncryptWriter(io.MultiWriter(tmp, newSHA), newKey)
+	sample, err := readSample(dec)
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(io.MultiWriter(enc, oldMAC, newMAC), dec)
+	enc, err := newContentWriter(io.MultiWriter(tmp, newSHA), newKey, sample)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(io.MultiWriter(enc, oldMAC, newMAC), sampled(sample, dec))
 	if err != nil {
 		return err
 	}
@@ -122,8 +129,9 @@ func (e *Engine) reencrypt(sp *space, en proto.FileEntry) error {
 	}
 	macHex := hex.EncodeToString(newMAC.Sum(nil))
 	entry, err := e.api.Upload(e.ctx, sp.id, apiclient.UploadInfo{
-		Path: en.Path, BaseVersion: en.Version, PlainSize: n, CipherSize: gcrypto.CipherSize(n), MTime: en.MTime,
+		Path: en.Path, BaseVersion: en.Version, PlainSize: n, CipherSize: enc.size(), MTime: en.MTime,
 		ContentMAC: macHex, CipherSHA256: hex.EncodeToString(newSHA.Sum(nil)), KeyVersion: sp.kv, Reencrypt: true,
+		Compression: enc.compression,
 	}, tmp)
 	if apiclient.StatusOf(err) == http.StatusConflict {
 		return nil // changed meanwhile
@@ -139,6 +147,6 @@ func (e *Engine) reencrypt(sp *space, en proto.FileEntry) error {
 			return err
 		}
 	}
-	e.log.Info("re-encrypted", "path", sp.show(en.Path), "bytes", n, "key_version", sp.kv)
+	e.log.Info(what, "path", sp.show(en.Path), "bytes", n, "stored", enc.size(), "key_version", sp.kv)
 	return nil
 }

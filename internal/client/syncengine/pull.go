@@ -185,7 +185,7 @@ func (e *Engine) download(sp *space, en proto.FileEntry) error {
 		}
 	}
 	if err != nil {
-		e.record(sp, false, rel, n, time.Since(start), err)
+		e.record(sp, false, rel, n, en.CipherSize, time.Since(start), err)
 		return err
 	}
 
@@ -212,7 +212,7 @@ func (e *Engine) download(sp *space, en proto.FileEntry) error {
 	if err != nil {
 		return err
 	}
-	e.record(sp, false, rel, n, time.Since(start), nil)
+	e.record(sp, false, rel, n, en.CipherSize, time.Since(start), nil)
 	e.stats.FilesDown.Add(1)
 	e.log.Info("downloaded", "path", sp.show(rel), "bytes", n, "version", en.Version, "dur", time.Since(start).Round(time.Millisecond))
 	return e.st.Put(sp.id, rel, state.Entry{FileID: en.ID, Version: en.Version, Size: l.size, MTimeNs: l.mtimeNs,

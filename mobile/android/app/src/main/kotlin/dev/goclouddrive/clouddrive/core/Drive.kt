@@ -490,7 +490,9 @@ class Drive private constructor(val ctx: Context) {
             try {
                 val mac = Crypto.newContentMac(Crypto.macKey(key))
                 val md = Crypto.sha256()
-                Crypto.EncryptStream(DigestOutputStream(cipher.outputStream(), md), key).use { enc ->
+                val zstd = src.inputStream().use { s -> Crypto.compressible(Crypto.sample(s)) }
+                val out = DigestOutputStream(cipher.outputStream(), md)
+                (if (zstd) Crypto.compressingEncrypt(out, key) else Crypto.EncryptStream(out, key)).use { enc ->
                     src.inputStream().use { s ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
@@ -507,7 +509,7 @@ class Drive private constructor(val ctx: Context) {
                 var attempt = 0
                 while (true) {
                     val path = join(u.dir, uniqueName(names, u.name, attempt))
-                    val info = UploadInfo(serverPath(u.space, path), 0, src.length(), cipher.length(), u.mtime, macHex, shaHex, kv)
+                    val info = UploadInfo(serverPath(u.space, path), 0, src.length(), cipher.length(), u.mtime, macHex, shaHex, kv, if (zstd) "zstd" else "none")
                     try {
                         val e = api.upload(u.space, info, cipher)
                         db.apply(u.space, listOf(e.copy(path = path)), db.space(u.space)!!.seq)

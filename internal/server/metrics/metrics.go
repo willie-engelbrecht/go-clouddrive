@@ -191,6 +191,7 @@ func (m *Metrics) flush(ctx context.Context, store *db.Store, minute time.Time) 
 	if t, err := store.Totals(ctx); err == nil {
 		row.FilesTotal = t.Files
 		row.StoredBytes = t.StoredCipher
+		row.FilesPlainBytes, row.FilesStoredBytes = t.StoredPlain, t.FilesStored
 	}
 	if err := store.InsertMetrics(ctx, row); err != nil {
 		slog.Error("metrics flush", "err", err)

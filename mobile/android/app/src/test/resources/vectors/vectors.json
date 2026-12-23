@@ -1,77 +1,92 @@
 {
   "kek": {
-    "kek": "9726b07b9b0a775e5c45da7e3e27be8286997692c2b71834e875bdd7fb9829b4",
+    "kek": "3765bc882b7f4ecf7d904ced79e38ef1a28110e14ab8c5fdc3169331d4a32e46",
     "pass": "correct horse",
-    "salt": "8c8a2457a6b4b036c6450a6724907a40"
+    "salt": "3b39f9354c054fd4dea69b6d51609be2"
   },
   "mac": {
     "data": "hello, world",
-    "mac": "007f1323ea96a3ca775cde7ab1127962b7f5fbb818265ccca07d0f3193da695b",
-    "mac_key": "a186005f9856ff5ff4de3a088c024bbd249c8656e4cb05779259fce561ddebcd",
-    "space_key": "083097de83a0a9c57d874680a75676983192b9a25fbc664466bc858c72cc1f21"
+    "mac": "2b9000a5369a0bd5ec3be3d78cdf9d2b9a78132a4725633225a5a98983918d82",
+    "mac_key": "55fdbf2298c7a0020e78a650eb8e3898ef077d5c5d1253973b964f771841539f",
+    "space_key": "5f904dbeef16b07987b0310d398da60640e2862c94b04c54a90fc1dd900d3765"
   },
   "names": {
     "items": [
       {
-        "enc": "eRBQs-EAoVfudNDarKJ5Od5c8tPe",
+        "enc": "Cb9oY-rygZrKvCUsCRfdUShJJ3dF",
         "plain": "a.txt"
       },
       {
-        "enc": "Dd6ZHeFduX_3UoasuBgHbPURElReiA/Z0DpooN2fCoHHLv5zsXkVmTGjmE/LV5jwz2NlC7NHCiodfmJ1C2mW8fzRfemPQ",
+        "enc": "8-i5UXz6uQRx-zbKMH9d32OvQU9-zQ/NOqzxL6vjORBeK6JocA85WGlAOg/sjyaD43gUvWPp1W77NJQjF2Z1in4eCvWTQ",
         "plain": "Photos/2024/IMG 1.jpg"
       },
       {
-        "enc": "R6D6Km9SL5AMLZUYhVgZru2S5WkMKGzrIdZU/sMF5TyQ8It--rJYXS4EwdmITXVP3moXCur0JjQ",
+        "enc": "FhQHsnxKF2j-LXcnnVZ7DqFjT5V0QqkPKgZh/gnwIiacKiN6r_TzLcbyQc3r6xQ6vB2ptzvu_eg",
         "plain": "ünïcødé/файл.pdf"
       }
     ],
-    "space_key": "083097de83a0a9c57d874680a75676983192b9a25fbc664466bc858c72cc1f21"
+    "space_key": "5f904dbeef16b07987b0310d398da60640e2862c94b04c54a90fc1dd900d3765"
   },
   "recovery": {
-    "key": "MJ47-IQKT-QHOY-XMZO-WAHM-AU4N-XAIH-2TXC",
-    "normalized": "MJ47IQKTQHOYXMZOWAHMAU4NXAIH2TXC",
-    "priv": "a9d7d669b6dbb060e9118e87f51dbe5ee9010134e3e5d6e2b30394bf21fe484a",
-    "pub": "54208d8b0e052c92e4bf191e191f85fa3457c9c1be2c46507deb943f1f88e96a"
+    "key": "ICSM-G3UG-5AVG-DQO3-2O55-EMIG-6QEK-BXAA",
+    "normalized": "ICSMG3UG5AVGDQO32O55EMIG6QEKBXAA",
+    "priv": "bf50364be084a0ac29ada533076034a20be0f8e8878c8368f5efcb7df5fc32bc",
+    "pub": "489ac5b0cf4a525a94317e53d7f2dc674dbdffce8999a5f46c111f75dcc09c69"
   },
   "seal": {
-    "key": "fed640600acc239f844d190158617dc3f72994b0a35b5a8e2d3ce335100a34d9",
-    "priv": "2aacf8cb52918bfa173958c822f0b6b065a592b4c7eee951d69fdc5418609d42",
-    "pub": "8e102fc3df273abddf72e1baea1b4cbec003d48c9965b184115cb2f76dc1250b",
-    "sealed": "b73853f0ef1006df6efac110308671db952a27202dbfaaf6a94ced72cf7c3c46734323375eb1a3a7b9c8369b3a38f9fcf3e63a80188a04024e58701855e35c312c5d2c5461eed4e47e9f373724518e564367a402782d08de436c9963"
+    "key": "cad5c823e55a437b10d514b9a3332b3df3a9f4451323791c4ba1556bf7849d70",
+    "priv": "06aabf428ba9929fb68157c95179f387449576806eef31cb5a38e84ef1a639a7",
+    "pub": "ebc75becc8a137e3f2dc2dc68d2a222f5bd1cbfd50ca3b18fca24845e7fd7111",
+    "sealed": "8c6ad5255a052f0059f0b508be7dd037e5d6d1f379156034bfccbd6c1188d9642df5bdc0287e4fbadc5cc8253f0ea05c00d34950ed1ea6728ae170528611a9b19de801885a24689aadde494d95ebcfdaaae69a3360308efaaf88f91f"
   },
   "streams": {
     "items": [
       {
-        "cipher_sha256": "837dcdaa324d98cadfef5974a1f9bf7e903a3382b38349869d8b855928827f74",
+        "cipher_sha256": "b03c3c63825d791b247675f7039c2e0f7f0c9afe70adac42ecf8d3162b00e998",
         "file": "stream-0.bin",
         "size": 0
       },
       {
-        "cipher_sha256": "41f777d61722de44476795b906d40898ac019031fd6608287de52bc08d090b09",
+        "cipher_sha256": "044026868824650da4a5d7f5596b712136f593e07a17a309f301afbe53790683",
         "file": "stream-100.bin",
         "size": 100
       },
       {
-        "cipher_sha256": "0e6ca68365d63ab4ca993057215f2b04b4841d33c9928d99aacf54ca1c181c3e",
+        "cipher_sha256": "52f0f91e7a6d1f71d7102a547e045d9a6298295c7ab7ec67f81b0435a4bd08a7",
         "file": "stream-1048576.bin",
         "size": 1048576
       },
       {
-        "cipher_sha256": "981bce8346a22e96ec03d5c2f3f008e2ac559ce512fdc525a7596720abd35749",
+        "cipher_sha256": "d354d6e37f686f86d2f85d0533f1ebd4dcf15e0bbfa42618a3fe7233a0eb92ac",
         "file": "stream-1048581.bin",
         "size": 1048581
+      },
+      {
+        "cipher_sha256": "f8e8bf90b3e4f3a15342e85cc05969a0775729fe75882de142dcf3bacac5a1e9",
+        "file": "stream-zstd-0.bin",
+        "size": 0
+      },
+      {
+        "cipher_sha256": "4810cd41aa6fcc4ef21b033e0a435d057c093484c98ec8a7bc6a37e50fd4e98e",
+        "file": "stream-zstd-100.bin",
+        "size": 100
+      },
+      {
+        "cipher_sha256": "0e6509d04e5752f15fc58d0842872967535a043612573b6dbb0415cf2cfc136d",
+        "file": "stream-zstd-3145728.bin",
+        "size": 3145728
       }
     ],
-    "space_key": "083097de83a0a9c57d874680a75676983192b9a25fbc664466bc858c72cc1f21"
+    "space_key": "5f904dbeef16b07987b0310d398da60640e2862c94b04c54a90fc1dd900d3765"
   },
   "vault": {
-    "key": "fed640600acc239f844d190158617dc3f72994b0a35b5a8e2d3ce335100a34d9",
-    "locked": "57916454398de189d2fecf8e66813be9faf457f7153bf3e713f8509ceb9140f05e4d9ae1cd0fa3082c5b19dcfb6cba5847cde34d9c478d309e549749eec3e53ef5364d9c3edc3e796252391c",
+    "key": "cad5c823e55a437b10d514b9a3332b3df3a9f4451323791c4ba1556bf7849d70",
+    "locked": "fd805998fab7786ffffb8f6775e6bf6de8be36a9bc127b80408b3d17a39de2e0b29b77c72961743c47c0104f82c42f230be641ae22b7866cc0af082a91067289e6b542c7a27b5efc5478e109",
     "password": "vault pass"
   },
   "wrap": {
-    "kek": "9726b07b9b0a775e5c45da7e3e27be8286997692c2b71834e875bdd7fb9829b4",
-    "key": "fed640600acc239f844d190158617dc3f72994b0a35b5a8e2d3ce335100a34d9",
-    "wrapped": "b2cd5a8a332590a95725e80aa6602a3d4b254add136154b0f1ea6f5688abe999149504cffb5a5c38fef3865860b8c3c02fe63dc8a7533eac131028ee"
+    "kek": "3765bc882b7f4ecf7d904ced79e38ef1a28110e14ab8c5fdc3169331d4a32e46",
+    "key": "cad5c823e55a437b10d514b9a3332b3df3a9f4451323791c4ba1556bf7849d70",
+    "wrapped": "58d660de35198ff1ea30a1d8b275e9b1eb45d95da15138892178f4d54a9ccfd10d7b2535c38a76a4fc5f227e19ea7539e3ef63455b845bc214df5089"
   }
 }

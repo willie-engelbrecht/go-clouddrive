@@ -72,6 +72,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0") // the app lock's biometric prompt needs an AppCompat theme
+    implementation("com.github.luben:zstd-jni:1.5.7-12@aar") // content is compressed before it is encrypted; later versions need compileSdk 37
+    testImplementation("com.github.luben:zstd-jni:1.5.7-12") // the jar has the native library for the JVM tests
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

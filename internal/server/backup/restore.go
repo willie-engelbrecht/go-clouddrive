@@ -80,6 +80,7 @@ type fileRow struct {
 	size, cipherSize, mtime int64
 	blobID, mac, sha        string
 	keyVersion              int64
+	compression             int // 0 in snapshots from before compression: not checked
 }
 
 // RestoreFolder is the folder that RestoreFiles puts files in, for a
@@ -146,7 +147,7 @@ func (s *S3) readSnapshot(ctx context.Context, b *bucket, snap string) (*snapsho
 			sid := num(r["space_id"])
 			d.files[sid] = append(d.files[sid], fileRow{path: str(r["path"]), size: num(r["size"]), cipherSize: num(r["cipher_size"]),
 				mtime: num(r["mtime_ms"]), blobID: str(r["blob_id"]), mac: str(r["content_mac"]), sha: str(r["cipher_sha256"]),
-				keyVersion: max(num(r["key_version"]), 1)})
+				keyVersion: max(num(r["key_version"]), 1), compression: int(num(r["compression"]))})
 		},
 	})
 	if err != nil {
@@ -413,7 +414,7 @@ func (s *S3) RestoreFiles(ctx context.Context, cfg *db.S3Backup, snap string, sp
 		}
 		_, sq, err := s.Store.CommitUpload(ctx, db.Upload{SpaceID: target, UserID: owner, Path: p,
 			Size: r.size, CipherSize: r.cipherSize, MTime: r.mtime, ContentMAC: r.mac, CipherSHA256: r.sha,
-			BlobID: rec.ID, VolumeID: vol.ID, KeyVersion: kv(r.keyVersion)})
+			BlobID: rec.ID, VolumeID: vol.ID, KeyVersion: kv(r.keyVersion), Compression: r.compression})
 		if err != nil {
 			rec.Discard()
 			return err

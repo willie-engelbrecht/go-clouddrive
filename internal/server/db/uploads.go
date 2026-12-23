@@ -21,9 +21,9 @@ func (s *Store) CreateUploadSession(ctx context.Context, id string, u Upload) er
 		dev = u.DeviceID
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO upload_sessions(id, user_id, device_id, space_id, volume_id, path, base_version,
-		size, cipher_size, mtime_ms, content_mac, cipher_sha256, key_version, reencrypt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		size, cipher_size, mtime_ms, content_mac, cipher_sha256, key_version, reencrypt, compression) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, u.UserID, dev, u.SpaceID, u.VolumeID, u.Path, u.BaseVersion, u.Size, u.CipherSize, u.MTime, u.ContentMAC,
-		u.CipherSHA256, u.KeyVersion, u.Reencrypt)
+		u.CipherSHA256, u.KeyVersion, u.Reencrypt, u.Compression)
 	return err
 }
 
@@ -32,9 +32,10 @@ func (s *Store) GetUploadSession(ctx context.Context, id string, userID, spaceID
 	u := &UploadSession{ID: id}
 	var dev sql.NullInt64
 	err := s.DB.QueryRowContext(ctx, `SELECT user_id, device_id, space_id, volume_id, path, base_version, size, cipher_size,
-		mtime_ms, content_mac, cipher_sha256, key_version, reencrypt, created_at FROM upload_sessions WHERE id=? AND user_id=? AND space_id=?`,
+		mtime_ms, content_mac, cipher_sha256, key_version, reencrypt, compression, created_at FROM upload_sessions
+		WHERE id=? AND user_id=? AND space_id=?`,
 		id, userID, spaceID).Scan(&u.UserID, &dev, &u.SpaceID, &u.VolumeID, &u.Path, &u.BaseVersion, &u.Size, &u.CipherSize,
-		&u.MTime, &u.ContentMAC, &u.CipherSHA256, &u.KeyVersion, &u.Reencrypt, &u.CreatedAt)
+		&u.MTime, &u.ContentMAC, &u.CipherSHA256, &u.KeyVersion, &u.Reencrypt, &u.Compression, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

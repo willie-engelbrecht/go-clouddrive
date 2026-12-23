@@ -53,6 +53,7 @@ data class Entry(
 class UploadInfo(
     val path: String, val baseVersion: Long, val plainSize: Long, val cipherSize: Long, val mtime: Long,
     val mac: String, val sha: String, val keyVersion: Long,
+    val compression: String = "", // "zstd" or "none": the content was checked; empty: an upload from before compression
 )
 
 /** The Go-CloudDrive HTTP API (internal/server/api), as the desktop client's apiclient uses it. */
@@ -209,6 +210,9 @@ class Api(base: String, pin: String, private val version: String) {
     private fun Request.Builder.uploadHeaders(i: UploadInfo) = header("X-Gocd-Plain-Size", i.plainSize.toString())
         .header("X-Gocd-Mtime", i.mtime.toString()).header("X-Gocd-Content-Mac", i.mac)
         .header("X-Gocd-Cipher-Sha256", i.sha).header("X-Gocd-Key-Version", maxOf(i.keyVersion, 1).toString())
+        .apply {
+            if (i.compression != "") header("X-Gocd-Compression", i.compression).header("X-Gocd-Cipher-Size", i.cipherSize.toString())
+        }
 
     private fun fileBody(f: File, offset: Long, n: Long) = object : RequestBody() {
         override fun contentType() = OCTET

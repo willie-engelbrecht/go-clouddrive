@@ -315,6 +315,13 @@ func (c *Client) OldKeyFiles(ctx context.Context, space, after int64) ([]proto.F
 	return c.decEntries(space, out), err
 }
 
+// UncheckedFiles lists files of a space uploaded before compression.
+func (c *Client) UncheckedFiles(ctx context.Context, space, after int64) ([]proto.FileEntry, error) {
+	var out []proto.FileEntry
+	err := c.doJSON(ctx, "GET", fmt.Sprintf("/spaces/%d/unchecked-files?after=%d&limit=200", space, after), nil, &out)
+	return c.decEntries(space, out), err
+}
+
 // Versions lists the kept earlier contents of a file, newest first.
 func (c *Client) Versions(ctx context.Context, space int64, path string) ([]proto.FileVersion, error) {
 	path, err := c.encPath(space, path)
@@ -372,8 +379,9 @@ type UploadInfo struct {
 	MTime        int64 // unix ms
 	ContentMAC   string
 	CipherSHA256 string
-	KeyVersion   int64 // space key version that encrypted it
-	Reencrypt    bool  // same content under a new key: the server keeps no version of the old
+	KeyVersion   int64  // space key version that encrypted it
+	Reencrypt    bool   // same content under a new key: the server keeps no version of the old
+	Compression  string // "zstd" or "none" (see proto.HeaderCompression)
 }
 
 // Upload sends encrypted content read from body.
@@ -432,6 +440,10 @@ func (c *Client) uploadRequest(ctx context.Context, method, path string, info Up
 	req.Header.Set(proto.HeaderKeyVersion, strconv.FormatInt(max(info.KeyVersion, 1), 10))
 	if info.Reencrypt {
 		req.Header.Set(proto.HeaderReencrypt, "1")
+	}
+	if info.Compression != "" {
+		req.Header.Set(proto.HeaderCompression, info.Compression)
+		req.Header.Set(proto.HeaderCipherSize, strconv.FormatInt(info.CipherSize, 10))
 	}
 	return req, nil
 }

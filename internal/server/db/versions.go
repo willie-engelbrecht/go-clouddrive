@@ -60,9 +60,9 @@ func (s *Store) Restore(ctx context.Context, spaceID, userID, deviceID, versionI
 	var out *FileRow
 	seq, err := s.write(ctx, spaceID, userID, deviceID, func(w *writeTx) error {
 		v := &FileRow{}
-		err := w.tx.QueryRowContext(ctx, `SELECT path, size, cipher_size, mtime_ms, blob_id, content_mac, cipher_sha256, key_version
-			FROM file_versions WHERE id=? AND space_id=?`, versionID, spaceID).Scan(&v.Path, &v.Size, &v.CipherSize, &v.MTime,
-			&v.BlobID, &v.ContentMAC, &v.CipherSHA256, &v.KeyVersion)
+		err := w.tx.QueryRowContext(ctx, `SELECT path, size, cipher_size, mtime_ms, blob_id, content_mac, cipher_sha256, key_version,
+			compression FROM file_versions WHERE id=? AND space_id=?`, versionID, spaceID).Scan(&v.Path, &v.Size, &v.CipherSize, &v.MTime,
+			&v.BlobID, &v.ContentMAC, &v.CipherSHA256, &v.KeyVersion, &v.Compression)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}

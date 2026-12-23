@@ -22,6 +22,8 @@ File contents are encrypted on the client; the server only stores ciphertext.
   computer can set a new passphrase without the old one (see
   [Changing the passphrase](#changing-the-passphrase)). **Without either, the
   files are lost**: all an admin can do is "Reset keys", which deletes them.
+- **Compression**: before encrypting, the client and the Android app compress a
+  file with zstd when that saves space (see [Compression](#compression)).
 - **Integrity**: the server checks the SHA-256 of every uploaded ciphertext;
   the client checks it again on download and verifies a keyed MAC of the
   plaintext before a file is put in place.
@@ -302,13 +304,18 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
   The **Device** filter shows one device instead of all: its traffic, latency
   and transfers, and the files of its user. Per-device history starts with
   the server version that added the filter.
+  The **Compression** tile and chart show how much space compression saves:
+  what the files take on the server against their size before compression,
+  and how many files are still waiting to be compressed. The **Stored size** chart
+  shows both sizes over time.
 - **Users** – create, disable, set read-only, set quota, reset keys, delete,
   and ask a user for a new encryption passphrase (optionally with
   re-encryption of all files). The column shows a pending request and how many
   files still wait to be re-encrypted.
 - **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
 - **Devices** (with the client version each one runs), **Volumes**,
-  [**Backups**](#backups) and **Transfers** (searchable by file name).
+  [**Backups**](#backups) and **Transfers** (searchable by file name, with each
+  file's size, what was sent for it, and what compression saved).
   A computer or phone that signs in again, also after a reinstall, keeps its
   entry in Devices (the client sends a hash of the computer's or phone's ID);
   signing out removes it from the list.
@@ -319,7 +326,7 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 
 ![Devices page: each signed-in computer and phone with its client version and latency](docs/screenshots/admin-devices.png)
 
-![Transfers page: every upload and download with device, path, size, duration and speed](docs/screenshots/admin-transfers.png)
+![Transfers page: every upload and download with device, path, size, sent, saved, duration and speed](docs/screenshots/admin-transfers.png)
 
 ## Client
 
@@ -544,6 +551,30 @@ together; they apply at once. Files over 8 MB upload in pieces of 4 MB: after a
 dropped connection or a server restart, the upload goes on from the last piece
 received. The server drops an unfinished upload after a day.
 
+### Compression
+
+Files are compressed with [zstd](https://facebook.github.io/zstd/) before they
+are encrypted, which saves space on the server and time on the network. Whether
+a file is worth compressing is judged by its first 1 MB: if that shrinks by less
+than 3% (photos, videos and archives usually do), the file is stored as it is.
+A compressed file is marked in its encrypted header (`GCD2` in place of
+`GCD1`). That mark is authenticated with the rest of the header, so it cannot be
+changed without the file being refused. The server records for every file
+whether it was compressed, stored as it is, or uploaded before compression
+existed.
+
+Files uploaded before compression, and files from clients of an older version,
+are compressed later. A signed-in computer looks for them every 5 minutes and
+does one at a time: download, decrypt, compress, encrypt, upload. This is the same
+streaming as re-encryption, so no plaintext reaches the disk. The file keeps its
+content, so no version is added, and other computers do not download it again.
+Only the current files are compressed: earlier versions and the trash keep
+the size they had. Expect each such file to be downloaded and uploaded once
+after the upgrade.
+
+**History** in the tray shows each file's size, what was sent, and what
+compression saved.
+
 ### Shared folders
 
 Tray menu → **Shared folders…** creates a shared folder and invites other users
@@ -692,6 +723,8 @@ stay on the server, and you choose which files and folders to keep on the
 phone. It needs a server with migration `0008` (pairing codes) and an account
 whose passphrase was set on a computer; setting up the account, the recovery
 key, the passphrase and who a folder is shared with stays on the computers.
+The app reads and writes [compressed](#compression) files. Versions of the app
+from before compression cannot open them, so update the app with the server.
 
 ### Connect
 

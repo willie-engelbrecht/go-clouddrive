@@ -9,6 +9,8 @@
     return (i === 0 ? n.toFixed(0) : n.toFixed(n < 10 ? 2 : 1)) + " " + u[i];
   };
   const fmtRate = (n) => fmtBytes(n) + "/s";
+  // What compression saved, such as "62%"; as saved() in admin.go.
+  const saved = (plain, stored) => (plain > 0 && stored > 0 ? Math.round(Math.max(0, 100 - (100 * stored) / plain)) + "%" : "–");
   // A tile's change in the time range, such as "+12 in the last hour"; as change() in admin.go.
   const change = (d, bytes, label) => {
     if (d == null) return "";
@@ -73,6 +75,13 @@
     document.querySelectorAll("[data-b]").forEach((el) => (el.textContent = fmtBytes(t[el.dataset.b])));
     document.querySelectorAll("[data-c]").forEach((el) => (el.textContent = change(t[el.dataset.c], "cb" in el.dataset, t.Range)));
     document.querySelectorAll("[data-range]").forEach((el) => (el.textContent = t.Range));
+    document.getElementById("comp-saved").textContent = saved(t.StoredPlain, t.FilesStored) + " saved";
+    document.getElementById("comp-unchecked").textContent = t.FilesUnchecked ? t.FilesUnchecked + " uploaded before compression, being compressed" : "";
+    const comp = [t.FilesStored, Math.max(0, t.StoredPlain - t.FilesStored)];
+    if (String(charts.comp.data.datasets[0].data) !== String(comp)) {
+      charts.comp.data.datasets[0].data = comp;
+      charts.comp.update();
+    }
     const live = m.live;
     document.getElementById("live-lat").textContent = fmtMs(live.latency_ms);
     document.getElementById("live-active").textContent = live.recent_uploads + live.recent_downloads;
@@ -84,6 +93,7 @@
     set(charts.lat, labels, [s.latency]);
     set(charts.files, labels, [s.files]);
     set(charts.xfer, labels, [s.uploads, s.downloads]);
+    if (charts.stored) set(charts.stored, labels, [s.files_plain, s.files_stored]);
   }
 
   let stream;
@@ -98,6 +108,24 @@
   charts.lat = lineChart("c-lat", [{ label: "Latency", color: "--series-1" }], fmtMs);
   charts.files = lineChart("c-files", [{ label: "Files", color: "--series-1" }], (v) => (v == null ? "–" : Math.round(v).toLocaleString()), true);
   charts.xfer = lineChart("c-xfer", [{ label: "Uploads", color: "--series-1" }, { label: "Downloads", color: "--series-2" }], perMin);
+  if (document.getElementById("c-stored")) {
+    charts.stored = lineChart("c-stored", [{ label: "Before compression", color: "--series-1" }, { label: "Stored", color: "--series-2" }], fmtBytes, true);
+  }
+  charts.comp = new Chart(document.getElementById("c-comp"), {
+    type: "doughnut",
+    data: { labels: ["Stored", "Saved by compression"], datasets: [{ data: [0, 0],
+      backgroundColor: [css("--series-1"), css("--series-2")], borderColor: css("--surface-1"), borderWidth: 2 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false, cutout: "60%",
+      plugins: {
+        legend: { position: "right", labels: { boxWidth: 12, color: css("--text-primary") } },
+        tooltip: { callbacks: { label: (c) => {
+          const total = c.dataset.data.reduce((a, b) => a + b, 0);
+          return " " + c.label + ": " + fmtBytes(c.parsed) + (total > 0 ? " (" + Math.round((100 * c.parsed) / total) + "%)" : "");
+        } } },
+      },
+    },
+  });
 
   function showRange() {
     document.querySelectorAll("#range button").forEach((x) => x.classList.toggle("on", x.dataset.r === range));

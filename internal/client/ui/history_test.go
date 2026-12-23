@@ -88,7 +88,7 @@ func TestHistoryColumns(t *testing.T) {
 		t.Error("an update resets the column widths")
 	}
 
-	table.Select(widget.TableCellID{Row: 0, Col: 6})
+	table.Select(widget.TableCellID{Row: 0, Col: 8})
 	if want := "bad.txt: server: 507 quota exceeded"; summary.Text != want {
 		t.Errorf("selected failed row shows %q, want %q", summary.Text, want)
 	}

@@ -19,6 +19,11 @@ const (
 	HeaderVersion      = "X-Gocd-Version"     // client build, dd-mm-yy.nn
 	HeaderKeyVersion   = "X-Gocd-Key-Version" // version of the space key that encrypted an upload
 	HeaderReencrypt    = "X-Gocd-Reencrypt"   // "1": the upload re-encrypts the current content (no version is kept)
+	// HeaderCompression says how an upload's content was stored: "zstd"
+	// (compressed, then encrypted) or "none" (it did not shrink). Without it
+	// the upload is from a client before compression.
+	HeaderCompression = "X-Gocd-Compression"
+	HeaderCipherSize  = "X-Gocd-Cipher-Size" // size of the encrypted body, with "zstd"
 )
 
 // ClientUpdate is the client installer a server offers for an OS

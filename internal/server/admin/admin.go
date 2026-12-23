@@ -71,6 +71,7 @@ var funcs = template.FuncMap{
 	},
 	"gb":   func(b int64) string { return strconv.FormatFloat(float64(b)/(1<<30), 'f', -1, 64) },
 	"gb10": func(b int64) string { return fmt.Sprintf("%.2f GB", float64(b)/1e9) }, // as storage providers count
+	"saved": saved,
 	"speed": func(b, ms int64) string {
 		if ms <= 0 {
 			return "–"
@@ -321,6 +322,15 @@ func change(d *int64, bytes bool, rangeLabel string) string {
 	return sign + n + " in the " + rangeLabel
 }
 
+// saved is how much compression saved when plain bytes were stored or sent
+// as sent bytes, such as "62%"; "–" when unknown.
+func saved(plain, sent int64) string {
+	if plain <= 0 || sent <= 0 {
+		return "–"
+	}
+	return fmt.Sprintf("%.0f%%", max(0, 100-100*float64(sent)/float64(plain)))
+}
+
 func ago(t time.Time) string {
 	d := time.Since(t)
 	switch {
@@ -452,6 +462,8 @@ type series struct {
 	Downloads     []float64  `json:"downloads"`
 	Latency       []*float64 `json:"latency"`
 	Files         []*int64   `json:"files"`
+	FilesPlain    []*int64   `json:"files_plain"`  // the current files before compression (whole server only)
+	FilesStored   []*int64   `json:"files_stored"` // and as stored
 	BucketSeconds int        `json:"bucket_seconds"`
 }
 
@@ -477,6 +489,7 @@ func (a *Admin) series(ctx context.Context, rangeKey string, dev int64) (*series
 		latSum            float64
 		latN              int
 		files             *int64
+		plain, stored     *int64
 	}
 	bs := make([]bucket, n)
 	for _, m := range rows {
@@ -495,6 +508,10 @@ func (a *Admin) series(ctx context.Context, rangeKey string, dev int64) (*series
 		}
 		f := m.FilesTotal
 		b.files = &f
+		if m.FilesPlainBytes > 0 { // 0 in rows from before compression
+			p, s := m.FilesPlainBytes, m.FilesStoredBytes
+			b.plain, b.stored = &p, &s
+		}
 	}
 	secs := rg.bucket.Seconds()
 	mins := rg.bucket.Minutes()
@@ -512,6 +529,8 @@ func (a *Admin) series(ctx context.Context, rangeKey string, dev int64) (*series
 		}
 		out.Latency = append(out.Latency, lat)
 		out.Files = append(out.Files, b.files)
+		out.FilesPlain = append(out.FilesPlain, b.plain)
+		out.FilesStored = append(out.FilesStored, b.stored)
 	}
 	return out, nil
 }
@@ -778,5 +797,12 @@ func (a *Admin) transfers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	a.render(w, r, "transfers", "Transfers", map[string]any{"Transfers": ts, "Q": q})
+	// The listed transfers whose size before compression is known.
+	var plain, sent int64
+	for _, t := range ts {
+		if t.OK && t.PlainBytes.Valid {
+			plain, sent = plain+t.PlainBytes.Int64, sent+t.Bytes
+		}
+	}
+	a.render(w, r, "transfers", "Transfers", map[string]any{"Transfers": ts, "Q": q, "Plain": plain, "Sent": sent})
 }

@@ -63,6 +63,18 @@ func TestWriteVectors(t *testing.T) {
 		sum := sha256.Sum256(buf.Bytes())
 		streams = append(streams, map[string]any{"size": n, "file": name, "cipher_sha256": h(sum[:])})
 	}
+	for _, n := range []int{0, 100, 3 * ChunkSize} {
+		var buf bytes.Buffer
+		w, _ := NewCompressingEncryptWriter(&buf, spaceKey)
+		w.Write(vectorPlain(n))
+		w.Close()
+		name := fmt.Sprintf("stream-zstd-%d.bin", n)
+		if err := os.WriteFile(filepath.Join(vectorsDir, name), buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(buf.Bytes())
+		streams = append(streams, map[string]any{"size": n, "file": name, "cipher_sha256": h(sum[:])})
+	}
 	v["streams"] = map[string]any{"space_key": h(spaceKey), "items": streams}
 
 	pub, priv := NewKeyPair()
@@ -99,8 +111,8 @@ func TestKotlinVectors(t *testing.T) {
 		t.Skip("no kotlin.json; run the Android unit tests first")
 	}
 	var v struct {
-		Passphrase, Salt, Wrapped, SpaceKey, Stream, Sha256, Sealed, Priv, Locked, Password, Key, NameEnc, NamePlain string
-		Size                                                                                                         int
+		Passphrase, Salt, Wrapped, SpaceKey, Stream, StreamZstd, Sha256, Sealed, Priv, Locked, Password, Key, NameEnc, NamePlain string
+		Size                                                                                                                     int
 	}
 	if err := json.Unmarshal(b, &v); err != nil {
 		t.Fatal(err)
@@ -124,6 +136,13 @@ func TestKotlinVectors(t *testing.T) {
 	plain, err := io.ReadAll(r)
 	if err != nil || !bytes.Equal(plain, vectorPlain(v.Size)) {
 		t.Fatalf("stream: %v (len %d, want %d)", err, len(plain), v.Size)
+	}
+	if zs := d(v.StreamZstd); string(zs[:4]) != "GCD2" || len(zs) > v.Size/10 {
+		t.Fatalf("compressed stream: magic %q, %d bytes for %d", zs[:4], len(zs), v.Size)
+	} else if r, err := NewDecryptReader(bytes.NewReader(zs), d(v.SpaceKey)); err != nil {
+		t.Fatal(err)
+	} else if plain, err := io.ReadAll(r); err != nil || !bytes.Equal(plain, vectorPlain(v.Size)) {
+		t.Fatalf("compressed stream: %v (len %d, want %d)", err, len(plain), v.Size)
 	}
 	if got, err := Open(d(v.Priv), d(v.Sealed)); err != nil || !bytes.Equal(got, key) {
 		t.Fatalf("open: %v", err)

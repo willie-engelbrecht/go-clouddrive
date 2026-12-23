@@ -21,6 +21,9 @@
   <div class="tile"><div class="k">Files</div><div class="v" data-t="Files">{{.Data.Totals.Files}}</div><div class="s"><span data-t="Dirs">{{.Data.Totals.Dirs}}</span> folders</div><div class="s" data-c="FilesChange">{{change .Data.Totals.FilesChange false .Data.Totals.Range}}</div></div>
   {{end}}
   <div class="tile"><div class="k">Stored</div><div class="v" data-b="StoredCipher">{{bytes .Data.Totals.StoredCipher}}</div><div class="s">encrypted, <span data-b="StoredPlain">{{bytes .Data.Totals.StoredPlain}}</span> of user data</div>{{if not $dev}}<div class="s" data-c="StoredChange" data-cb>{{change .Data.Totals.StoredChange true .Data.Totals.Range}}</div>{{end}}</div>
+  <div class="tile"><div class="k">Compression</div><div class="v" id="comp-saved">{{saved .Data.Totals.StoredPlain .Data.Totals.FilesStored}} saved</div>
+    <div class="s"><span data-b="FilesStored">{{bytes .Data.Totals.FilesStored}}</span> stored for <span data-b="StoredPlain">{{bytes .Data.Totals.StoredPlain}}</span> of files</div>
+    <div class="s" id="comp-unchecked">{{with .Data.Totals.FilesUnchecked}}{{.}} uploaded before compression, being compressed{{end}}</div></div>
   <div class="tile"><div class="k">Data in</div><div class="v" data-b="BytesIn">{{bytes .Data.Totals.BytesIn}}</div><div class="s"><span data-t="Uploads">{{.Data.Totals.Uploads}}</span> uploads in the <span data-range>{{.Data.Totals.Range}}</span></div></div>
   <div class="tile"><div class="k">Data out</div><div class="v" data-b="BytesOut">{{bytes .Data.Totals.BytesOut}}</div><div class="s"><span data-t="Downloads">{{.Data.Totals.Downloads}}</span> downloads in the <span data-range>{{.Data.Totals.Range}}</span></div></div>
   <div class="tile"><div class="k">Latency</div><div class="v" id="live-lat">–</div><div class="s">{{if $dev}}round trip to this device{{else}}avg. client round trip{{end}}</div></div>
@@ -50,6 +53,14 @@
     <div>
       <h2>Transfers per minute</h2>
       <div class="chart"><canvas id="c-xfer" aria-label="Uploads and downloads per minute" role="img"></canvas></div>
+    </div>
+    {{if not $dev}}<div>
+      <h2>Stored size</h2>
+      <div class="chart"><canvas id="c-stored" aria-label="Size of the current files before compression and as stored, over time" role="img"></canvas></div>
+    </div>{{end}}
+    <div>
+      <h2>Compression{{if $dev}} ({{$dev.Username}}){{end}}</h2>
+      <div class="chart"><canvas id="c-comp" aria-label="Size of the current files as stored and the space compression saves" role="img"></canvas></div>
     </div>
   </div>
 </div>
