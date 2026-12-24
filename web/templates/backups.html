@@ -29,8 +29,8 @@
   {{if .Missing}}<p class="flash err">{{.Missing}} stored files are missing or damaged on the server, so the last snapshot does not have them. The server log names them.</p>{{end}}
   <p>{{gb10 .Stored}}{{if gt $.Data.LimitGB 0.0}} of {{$.Data.LimitGB}} GB{{end}} stored. The last backup uploaded {{bytes .Uploaded}} in {{.Took}}.</p>
   <table>
-    <thead><tr><th>Snapshot</th><th>Made</th><th class="num">Files</th><th class="num">Database</th></tr></thead>
-    <tbody>{{range .Snapshots}}<tr><td class="mono">{{.Name}}</td><td>{{datetime .Time}}</td><td class="num">{{.Files}}</td><td class="num">{{bytes .DBSize}}</td></tr>{{end}}</tbody>
+    <thead><tr><th>Snapshot</th><th>Made</th><th class="num">Files</th><th class="num" title="The snapshot's files as stored in the bucket, without the database">Backup size</th><th class="num">Database</th><th class="num">Time to back up</th></tr></thead>
+    <tbody>{{range .Snapshots}}<tr><td class="mono">{{.Name}}</td><td>{{datetime .Time}}</td><td class="num">{{.Files}}</td><td class="num">{{if or .Size (not .Files)}}{{bytes .Size}}{{else}}–{{end}}</td><td class="num">{{bytes .DBSize}}</td><td class="num">{{if .Took}}{{.Took}}{{else}}–{{end}}</td></tr>{{end}}</tbody>
   </table>
   {{end}}
   {{end}}

@@ -106,7 +106,9 @@ type Snapshot struct {
 	Name   string
 	Time   time.Time
 	Files  int
+	Size   int64 // its files as stored in the bucket, without the database
 	DBSize int64
+	Took   time.Duration // how long the backup took, 0 = not known
 }
 
 // State is what a successful backup left in the bucket.
@@ -782,9 +784,25 @@ func (s *S3) Backup(ctx context.Context, cfg *db.S3Backup, force bool) error {
 	}
 
 	st := State{Stored: b.stored(), Uploaded: s.total.Load(), Missing: len(missing), Took: time.Since(start).Round(time.Second)}
+	// The bucket does not say how long a backup took: keep what the last
+	// backups noted.
+	took := map[string]time.Duration{snap: max(st.Took, time.Second)}
+	var prev State
+	if json.Unmarshal([]byte(cfg.State), &prev) == nil {
+		for _, p := range prev.Snapshots {
+			if _, ok := took[p.Name]; !ok {
+				took[p.Name] = p.Took
+			}
+		}
+	}
 	for _, n := range b.snapshots() {
 		t, _ := time.Parse(snapFormat, n)
-		st.Snapshots = append(st.Snapshots, Snapshot{Name: n, Time: t, Files: len(b.lists[n]), DBSize: b.objects["snapshots/"+n+"/"+dbFile].size})
+		var fsize int64
+		for _, k := range b.lists[n] {
+			fsize += b.objects[k].size
+		}
+		st.Snapshots = append(st.Snapshots, Snapshot{Name: n, Time: t, Files: len(b.lists[n]), Size: fsize,
+			DBSize: b.objects["snapshots/"+n+"/"+dbFile].size, Took: took[n]})
 	}
 	slog.Info("s3 backup made", "snapshot", snap, "files", len(files), "new", len(todo), "missing", len(missing), "uploaded", st.Uploaded, "stored", st.Stored, "dur", st.Took)
 	js, err := json.Marshal(st)

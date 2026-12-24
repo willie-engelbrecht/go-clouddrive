@@ -47,6 +47,7 @@ func s3Backup(t *testing.T, srv *server.Server, cfg *db.S3Backup) backup.State {
 	if err != nil || !got.LastOK.Valid {
 		t.Fatalf("backup not recorded: %+v %v", got, err)
 	}
+	cfg.State = got.State // as the server reads it before each backup
 	var st backup.State
 	if err := json.Unmarshal([]byte(got.State), &st); err != nil {
 		t.Fatal(err)
@@ -103,6 +104,14 @@ func TestS3Backup(t *testing.T) {
 	if n := len(s3.Keys("srv1/files/")); n != 2 || len(st.Snapshots) != 1 || st.Snapshots[0].Files != 2 {
 		t.Fatalf("after the first backup: %d files, state %+v", n, st)
 	}
+	var size int64
+	for _, k := range s3.Keys("srv1/files/") {
+		size += int64(len(s3.Get(k)))
+	}
+	if sn := st.Snapshots[0]; sn.Size != size || sn.Took <= 0 {
+		t.Errorf("first snapshot: size %d (want %d, its files), took %v", sn.Size, size, sn.Took)
+	}
+	first := st.Snapshots[0]
 	if got := s3.Keys("srv1/volumes/"); len(got) != 0 || len(s3.Keys("srv1/snapshots/20260101")) != 0 {
 		t.Errorf("unencrypted backups were kept: %v", s3.Keys("srv1/"))
 	}
@@ -138,6 +147,9 @@ func TestS3Backup(t *testing.T) {
 	}
 	if n := len(s3.Keys("srv1/files/")); n != 3 || len(st.Snapshots) != 2 {
 		t.Fatalf("after the second backup: %d files, state %+v", n, st)
+	}
+	if st.Snapshots[1] != first || st.Snapshots[0].Took <= 0 {
+		t.Errorf("after the second backup, the first snapshot is %+v, was %+v; the second took %v", st.Snapshots[1], first, st.Snapshots[0].Took)
 	}
 
 	// Expire the old version. Once both snapshots that need it are gone, so
