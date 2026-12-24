@@ -306,7 +306,7 @@ bin/gocd-server -env .env
 
 Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
 
-![Admin dashboard: cloud backup, files, stored bytes, data in and out, latency](docs/screenshots/admin-dashboard.png)
+![Admin dashboard: cloud backup, files, stored bytes, compression, data in and out, latency, and charts of bandwidth, latency, files, transfers, stored size and compression](docs/screenshots/admin-dashboard.png)
 
 - **Dashboard** – cloud backup status (snapshots, last backup), files, stored bytes, data in and out, latency,
   and charts for bandwidth, latency, file count and transfers (15 min to 30 days).

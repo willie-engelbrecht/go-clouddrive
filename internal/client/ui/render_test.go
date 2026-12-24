@@ -1,11 +1,11 @@
 package ui
 
 import (
+	"encoding/json"
 	"image/color"
 	"image/png"
 	"io"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,16 +38,30 @@ func TestRenderWindows(t *testing.T) {
 	defer c.Close()
 	c.Cfg.ServerURL, c.Cfg.Username = "https://cloud.example.com:8443", "willie"
 
-	// Synthetic performance data: 5 minutes of samples.
+	// The normal logo, not the Christmas one, whatever today's date.
+	defer func(f func() time.Time) { now = f }(now)
+	now = func() time.Time { return time.Date(2026, 6, 15, 12, 0, 0, 0, time.Local) }
+
+	// Performance data: real server telemetry from a busy hour (testdata),
+	// one row per second for 5 minutes.
+	var perf struct {
+		Up, Down []float64
+		Latency  []*float64
+	}
+	b, err := os.ReadFile("testdata/perf.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &perf); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
-	for i := 300; i > 0; i-- {
-		ts := now.Add(-time.Duration(i) * time.Second)
-		up := math.Max(0, 6e6*math.Sin(float64(i)/25)+2e6)
-		down := math.Max(0, 9e6*math.Cos(float64(i)/40)+1e6)
-		c.Stats.UpRate.Add(ts, up)
-		c.Stats.DownRate.Add(ts, down)
-		if i%10 == 0 {
-			c.Stats.Latency.Add(ts, 3+2*math.Sin(float64(i)/30))
+	for i := range perf.Up {
+		ts := now.Add(-time.Duration(len(perf.Up)-i) * time.Second)
+		c.Stats.UpRate.Add(ts, perf.Up[i])
+		c.Stats.DownRate.Add(ts, perf.Down[i])
+		if i%10 == 9 && perf.Latency[i/10] != nil {
+			c.Stats.Latency.Add(ts, *perf.Latency[i/10])
 		}
 	}
 	c.Stats.TotalUp.Store(5 << 30)
@@ -56,9 +70,10 @@ func TestRenderWindows(t *testing.T) {
 	c.Stats.SessionDown.Store(910 << 20)
 	c.Stats.FilesUp.Store(314)
 	c.Stats.FilesDown.Store(517)
+	sent := []float64{0.99, 0.62, 0.31, 1} // compressed and encrypted, as a share of the size
 	for i, p := range []string{"photos/2026/img_12.jpg", "big files/disk image.iso", "notes.txt", "proj1/suba/file6.dat"} {
 		c.State.AddHistory(state.Record{Time: now.Add(-time.Duration(i) * time.Minute), Up: i%2 == 0, Path: p,
-			Bytes: int64(1+i*i) << 20, Duration: time.Duration(200+i*300) * time.Millisecond, OK: i != 3, Err: map[bool]string{true: "", false: "server: 507 quota exceeded"}[i != 3]})
+			Bytes: int64(1+i*i) << 20, Sent: int64(sent[i] * float64(int64(1+i*i)<<20)), Duration: time.Duration(200+i*300) * time.Millisecond, OK: i != 3, Err: map[bool]string{true: "", false: "server: 507 quota exceeded"}[i != 3]})
 	}
 
 	a := &App{fyne: fa, c: c, log: slog.Default(), cfgDir: t.TempDir(), windows: map[string]fyne.Window{}, visible: map[string]bool{},

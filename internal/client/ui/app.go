@@ -198,7 +198,7 @@ func (a *App) buildMenu() {
 // trayIcon is the tray icon of a state: with a Christmas hat from 10 to 31
 // December, by this computer's date.
 func (a *App) trayIcon(state string) fyne.Resource {
-	if season.Christmas(time.Now()) {
+	if season.Christmas(now()) {
 		return a.trayIcons[state+"-xmas"]
 	}
 	return a.trayIcons[state]

@@ -23,10 +23,13 @@ func iconResource(name string) fyne.Resource {
 	return fyne.NewStaticResource(name+".png", b)
 }
 
+// now is the clock that picks the seasonal icons; tests set it.
+var now = time.Now
+
 // logoResource is the logo, in windows and as their icon: with a Christmas
 // hat from 10 to 31 December, by this computer's date.
 func logoResource() fyne.Resource {
-	if season.Christmas(time.Now()) {
+	if season.Christmas(now()) {
 		return iconResource("logo-xmas")
 	}
 	return iconResource("app")
