@@ -805,7 +805,10 @@ The server and end-to-end tests need MySQL. They read the env file named by
 not exist. `internal/client/e2e_test.go` runs a real server and two
 clients and checks bulk copy, edits, renames, deletes and conflicts.
 [TESTING.md](TESTING.md) lists the tests per feature and has manual test plans.
-`go run ./cmd/iconsgen` regenerates all icons from `assets/icon.svg`.
+`go run ./cmd/iconsgen` regenerates all icons from `assets/icon.svg`. From 10
+to 31 December, by each computer's local date, the logo, the desktop window
+icons and the tray icons wear a Christmas hat (`assets/logo-xmas.svg`); the
+favicon stays as it is.
 
 ## License
 

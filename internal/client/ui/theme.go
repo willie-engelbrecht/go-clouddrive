@@ -3,10 +3,13 @@ package ui
 import (
 	"embed"
 	"image/color"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
+
+	"go-clouddrive/internal/shared/season"
 )
 
 //go:embed icons/*.png icons/*.ico
@@ -18,6 +21,15 @@ func iconResource(name string) fyne.Resource {
 		panic(err)
 	}
 	return fyne.NewStaticResource(name+".png", b)
+}
+
+// logoResource is the logo, in windows and as their icon: with a Christmas
+// hat from 10 to 31 December, by this computer's date.
+func logoResource() fyne.Resource {
+	if season.Christmas(time.Now()) {
+		return iconResource("logo-xmas")
+	}
+	return iconResource("app")
 }
 
 // Brand colours (blue), shared with the web UI.

@@ -10,7 +10,7 @@
 </head>
 <body class="login">
 <form class="card" method="post" action="/admin/login">
-  <h1><img src="/static/favicon.svg?v={{assetVersion}}" alt="">Go-CloudDrive</h1>
+  <h1><img src="{{logo}}?v={{assetVersion}}" alt="">Go-CloudDrive</h1>
   <p class="muted">Administration</p>
   {{with .FlashErr}}<div class="flash err">{{.}}</div>{{end}}
   <label>Username<input name="username" autocomplete="username" required autofocus></label>

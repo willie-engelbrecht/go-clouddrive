@@ -25,6 +25,7 @@ import (
 	"go-clouddrive/internal/server/db"
 	"go-clouddrive/internal/server/metrics"
 	"go-clouddrive/internal/server/storage"
+	"go-clouddrive/internal/shared/season"
 	"go-clouddrive/internal/shared/version"
 	"go-clouddrive/web"
 )
@@ -54,8 +55,18 @@ type Page struct {
 	Data            any
 }
 
+// logo is the sidebar and sign-in logo: with a Christmas hat from 10 to 31
+// December, by the server's local date.
+func logo() string {
+	if season.Christmas(time.Now()) {
+		return "/static/logo-xmas.svg"
+	}
+	return "/static/favicon.svg"
+}
+
 var funcs = template.FuncMap{
 	"assetVersion": func() string { return assetVersion },
+	"logo":         logo,
 	"version":      func() string { return version.Version },
 	"bytes":        HumanBytes,
 	"date":         func(t time.Time) string { return t.Local().Format("2006-01-02") },

@@ -20,7 +20,7 @@ func (a *App) showChangePassphrase(reason string, reencrypt bool) {
 		return
 	}
 	w := a.fyne.NewWindow("Change encryption passphrase – Go-CloudDrive")
-	w.SetIcon(iconResource("app"))
+	w.SetIcon(logoResource())
 	w.Resize(fyne.NewSize(500, 380))
 	a.windows["passphrase"] = w
 	closeWin := func() {
@@ -172,7 +172,7 @@ func (p *windowPrompter) Passphrase(retry bool) (string, error) {
 		ch := make(chan fyne.Window, 1)
 		fyne.Do(func() {
 			w := p.a.fyne.NewWindow("Unlock – Go-CloudDrive")
-			w.SetIcon(iconResource("app"))
+			w.SetIcon(logoResource())
 			w.Resize(fyne.NewSize(480, 260))
 			text := p.text
 			if text == "" {
@@ -203,7 +203,7 @@ func (a *App) showRecoveryKey(key, intro string) {
 
 func (a *App) showRecoveryKeyThen(key, intro string, closed func()) {
 	w := a.fyne.NewWindow("Your recovery key – Go-CloudDrive")
-	w.SetIcon(iconResource("app"))
+	w.SetIcon(logoResource())
 	text := "Store this recovery key somewhere safe: print it, or keep it in a password manager. " +
 		"If you forget your passphrase, it is the only way to reach your files. " +
 		"Type it where the passphrase is asked. It is shown only now."

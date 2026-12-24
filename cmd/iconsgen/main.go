@@ -43,6 +43,16 @@ var trayStates = map[string]struct{ cloud, glyph string }{
 	"offline": {"#9AA5B1", `<path d="M 22 28 L 46 50" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>`},
 }
 
+// trayHat is the Christmas hat on the tray cloud (64x64 viewBox), as in
+// assets/logo-xmas.svg.
+const trayHat = `<defs><linearGradient id="red" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#EF5350"/><stop offset="1" stop-color="#B71C1C"/></linearGradient></defs>
+<g transform="translate(34 17) rotate(15) scale(0.18)">
+  <path d="M -44 0 C -40 -40 -10 -78 34 -86 C 30 -60 40 -30 44 0 Z" fill="url(#red)"/>
+  <rect x="-50" y="-12" width="100" height="24" rx="12" fill="#FFFFFF" stroke="#C9D3E0" stroke-width="3"/>
+  <circle cx="34" cy="-86" r="13" fill="#FFFFFF" stroke="#C9D3E0" stroke-width="3"/>
+</g>`
+
 func traySVG(cloud, glyph string) string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">` +
 		fmt.Sprintf(trayCloud, cloud) + glyph + `</svg>`
@@ -113,9 +123,19 @@ func main() {
 	writeFile(filepath.Join(webDir, "favicon.ico"), ico(app, 16, 32, 48))
 	writeFile(filepath.Join(webDir, "icon-192.png"), pngBytes(render(app, 192)))
 
+	// The logo from 10 to 31 December (not the favicon or window icons).
+	xmasSVG, err := os.ReadFile("assets/logo-xmas.svg")
+	if err != nil {
+		log.Fatal(err)
+	}
+	writeFile(filepath.Join(trayDir, "logo-xmas.png"), pngBytes(render(string(xmasSVG), 256)))
+	writeFile(filepath.Join(webDir, "logo-xmas.svg"), xmasSVG)
+
 	for name, st := range trayStates {
 		svg := traySVG(st.cloud, st.glyph)
 		writeFile(filepath.Join(trayDir, "tray-"+name+".png"), pngBytes(render(svg, 64)))
 		writeFile(filepath.Join("assets", "tray-"+name+".svg"), []byte(svg))
+		// From 10 to 31 December, with a Christmas hat.
+		writeFile(filepath.Join(trayDir, "tray-"+name+"-xmas.png"), pngBytes(render(traySVG(st.cloud, st.glyph+trayHat), 64)))
 	}
 }

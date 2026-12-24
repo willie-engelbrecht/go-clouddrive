@@ -49,7 +49,7 @@ func (a *App) showLogin() {
 	progress := widget.NewProgressBarInfinite()
 	progress.Hide()
 
-	logo := canvas.NewImageFromResource(iconResource("app"))
+	logo := canvas.NewImageFromResource(logoResource())
 	logo.SetMinSize(fyne.NewSize(56, 56))
 	logo.FillMode = canvas.ImageFillContain
 	title := widget.NewLabelWithStyle("Sign in to Go-CloudDrive", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
@@ -133,7 +133,7 @@ func (p *guiPrompter) TrustCertificate(fp string, changed bool) bool {
 // Closing the window leaves the certificate untrusted until the next start.
 func (a *App) showTrust(fp string, changed bool) {
 	w := a.fyne.NewWindow("Trust this server?")
-	w.SetIcon(iconResource("app"))
+	w.SetIcon(logoResource())
 	trust := widget.NewButton("Trust", func() {
 		w.Close()
 		go func() {

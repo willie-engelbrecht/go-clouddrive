@@ -24,6 +24,7 @@ import (
 	"go-clouddrive/internal/client/platform"
 	"go-clouddrive/internal/client/syncengine"
 	"go-clouddrive/internal/client/update"
+	"go-clouddrive/internal/shared/season"
 	"go-clouddrive/internal/shared/version"
 )
 
@@ -68,7 +69,7 @@ type App struct {
 func Run(cfgDir string, log *slog.Logger, show string, vault int64) error {
 	fa := app.NewWithID("com.go-clouddrive.client")
 	fa.Settings().SetTheme(blueTheme{})
-	fa.SetIcon(iconResource("app"))
+	fa.SetIcon(logoResource())
 
 	c, err := core.Open(cfgDir, log)
 	if err != nil {
@@ -84,6 +85,7 @@ func Run(cfgDir string, log *slog.Logger, show string, vault int64) error {
 		trayIcons: map[string]fyne.Resource{}}
 	for _, n := range []string{"synced", "syncing", "paused", "error", "offline"} {
 		a.trayIcons[n] = iconResource("tray-" + n)
+		a.trayIcons[n+"-xmas"] = iconResource("tray-" + n + "-xmas")
 	}
 	a.buildMenu()
 	c.OnStatus = func(s core.Status) { fyne.Do(func() { a.updateStatus(s) }) }
@@ -190,7 +192,16 @@ func (a *App) buildMenu() {
 	)
 	// Fyne adds "Quit" to the tray menu automatically.
 	a.desk.SetSystemTrayMenu(a.menu)
-	a.desk.SetSystemTrayIcon(a.trayIcons["offline"])
+	a.desk.SetSystemTrayIcon(a.trayIcon("offline"))
+}
+
+// trayIcon is the tray icon of a state: with a Christmas hat from 10 to 31
+// December, by this computer's date.
+func (a *App) trayIcon(state string) fyne.Resource {
+	if season.Christmas(time.Now()) {
+		return a.trayIcons[state+"-xmas"]
+	}
+	return a.trayIcons[state]
 }
 
 // updateStatus refreshes the tray icon and menu. Runs on the UI thread.
@@ -252,7 +263,7 @@ func (a *App) updateStatus(s core.Status) {
 	}
 	a.menu.Refresh()
 	if icon != a.lastIcon {
-		a.desk.SetSystemTrayIcon(a.trayIcons[icon])
+		a.desk.SetSystemTrayIcon(a.trayIcon(icon))
 		a.lastIcon = icon
 		a.log.Info("tray", "icon", icon, "status", label)
 	}
@@ -377,7 +388,7 @@ func (a *App) window(name, title string, size fyne.Size, build func(w fyne.Windo
 		return w
 	}
 	w := a.fyne.NewWindow(title)
-	w.SetIcon(iconResource("app"))
+	w.SetIcon(logoResource())
 	w.Resize(size)
 	w.SetCloseIntercept(func() {
 		a.visible[name] = false
@@ -395,7 +406,7 @@ func (a *App) window(name, title string, size fyne.Size, build func(w fyne.Windo
 // attach dialogs to).
 func (a *App) confirm(title, msg string, yes func()) {
 	w := a.fyne.NewWindow(title)
-	w.SetIcon(iconResource("app"))
+	w.SetIcon(logoResource())
 	ok := widget.NewButton(title, func() { w.Close(); yes() })
 	ok.Importance = widget.HighImportance
 	w.SetContent(container.NewPadded(container.NewVBox(widget.NewLabel(msg),
