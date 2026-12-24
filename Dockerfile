@@ -2,6 +2,11 @@
 # Used by compose.yaml:  podman-compose up -d --build
 # (deploy/Containerfile is the smaller distroless image that deploy/run-dev.sh uses.)
 
+# The client installers are built (CLIENTS=build) or, to update only the
+# server, copied from the image there is now (CLIENTS=keep); compose.yaml
+# sets this from GOCD_CLIENTS. The stages that are not needed are skipped.
+ARG CLIENTS=build
+
 FROM docker.io/library/golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -47,6 +52,14 @@ COPY --from=build /out/VERSION /out/VERSION
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,id=gocd-deb-build,target=/root/.cache/go-build \
     GOCD_VERSION=$(cat /out/VERSION) bash deploy/build-deb.sh /out/deb
 
+FROM scratch AS clients-build
+COPY --from=clients /out/clients /usr/share/gocd/clients
+COPY --from=deb /out/deb/ /usr/share/gocd/clients/
+
+FROM localhost/go-clouddrive:latest AS clients-keep
+
+FROM clients-${CLIENTS} AS client-files
+
 FROM docker.io/library/debian:latest
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates openssl \
@@ -55,8 +68,7 @@ RUN apt-get update \
  && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /data --shell /usr/sbin/nologin gocd \
  && mkdir -p /data && chown gocd:gocd /data
 COPY --from=build /out/gocd-server /usr/local/bin/gocd-server
-COPY --from=clients /out/clients /usr/share/gocd/clients
-COPY --from=deb /out/deb/ /usr/share/gocd/clients/
+COPY --from=client-files /usr/share/gocd/clients /usr/share/gocd/clients
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/gocd-entrypoint
 ENV LISTEN_ADDR=:8443 \
     DEFAULT_VOLUME_PATH=/data \

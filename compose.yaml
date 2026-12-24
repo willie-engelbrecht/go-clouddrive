@@ -15,11 +15,16 @@
 #   GOCD_PORT      host port (default 8443)
 #   GOCD_DATA_DIR  data folder (default /opt/go-clouddrive/data; encrypted
 #                  files, the TLS certificate in tls/)
+#   GOCD_CLIENTS   build (default) or keep: keep copies the client installers
+#                  from the current image instead of building them; set it
+#                  on the command line, not in .env
 services:
   gocd-server:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        CLIENTS: "${GOCD_CLIENTS:-build}"
     image: localhost/go-clouddrive:latest
     env_file: .env
     environment:

@@ -131,6 +131,13 @@ podman-compose up -d --build
   one server per database. Your data stays in the data folder. Each update
   leaves the old image behind; remove those with `podman image prune -f`.
   View logs with `podman-compose logs -f`.
+- Most of the build time goes into the client installers. When an update
+  changes only the server (the server code or the admin UI), keep the
+  installers of the current image instead:
+  `git pull && GOCD_CLIENTS=keep podman-compose build && podman-compose down && podman-compose up -d`.
+  Clients then see no new version, so they don't update. Build them again
+  (without `GOCD_CLIENTS=keep`) when the client changed, and for the first
+  install, when there is no image to keep them from.
 
 ### Backups
 
