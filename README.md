@@ -139,6 +139,53 @@ podman-compose up -d --build
   (without `GOCD_CLIENTS=keep`) when the client changed, and for the first
   install, when there is no image to keep them from.
 
+### Run without a container
+
+```sh
+go build -o bin/gocd-server ./cmd/server
+bin/gocd-server -env .env
+```
+
+### Admin web UI
+
+Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
+
+![Admin dashboard: cloud backup, files, stored bytes, compression, data in and out, latency, and charts of bandwidth, latency, files, transfers, stored size and compression](docs/screenshots/admin-dashboard.png)
+
+- **Dashboard** – cloud backup status (snapshots, last backup), files, stored bytes, data in and out, latency,
+  and charts for bandwidth, latency, file count and transfers (15 min to 30 days).
+  The time range also sets the tiles: data in and out (with uploads and downloads) for that
+  range, and the files and stored bytes now with their change in it.
+  It updates in place every 2 seconds over server-sent events
+  (`/admin/api/stream`). The server stores metrics every 15 seconds, so the
+  charts gain a point every 15 seconds (the 1 hour view shows each one).
+  The **Device** filter shows one device instead of all: its traffic, latency
+  and transfers, and the files of its user. Per-device history starts with
+  the server version that added the filter.
+  The **Compression** tile and chart show how much space compression saves:
+  what the files take on the server against their size before compression,
+  and how many files are still waiting to be compressed. The **Stored size** chart
+  shows both sizes over time.
+- **Users** – create, disable, set read-only, set quota, reset keys, delete,
+  and ask a user for a new encryption passphrase (optionally with
+  re-encryption of all files). The column shows a pending request and how many
+  files still wait to be re-encrypted.
+- **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
+- **Devices** (with the client version each one runs), **Volumes**,
+  [**Backups**](#backups) and **Transfers** (searchable by file name, with each
+  file's size, what was sent for it, and what compression saved).
+  A computer or phone that signs in again, also after a reinstall, keeps its
+  entry in Devices (the client sends a hash of the computer's or phone's ID);
+  signing out removes it from the list.
+- **Install clients** – copy-and-paste commands that download and install the
+  client on a new computer (see below).
+
+![Users page: create a user; role, status, files, usage, devices and encryption per user](docs/screenshots/admin-users.png)
+
+![Devices page: each signed-in computer and phone with its client version and latency](docs/screenshots/admin-devices.png)
+
+![Transfers page: every upload and download with device, path, size, sent, saved, duration and speed](docs/screenshots/admin-transfers.png)
+
 ### Backups
 
 The **Backups** page of the admin UI has two kinds:
@@ -294,53 +341,6 @@ it. Files uploaded in between are then extra, not missing.
 
 The daily clean-up removes stored files the restored database does not know,
 so do step 4 from the computers that have the newest files.
-
-### Run without a container
-
-```sh
-go build -o bin/gocd-server ./cmd/server
-bin/gocd-server -env .env
-```
-
-### Admin web UI
-
-Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
-
-![Admin dashboard: cloud backup, files, stored bytes, compression, data in and out, latency, and charts of bandwidth, latency, files, transfers, stored size and compression](docs/screenshots/admin-dashboard.png)
-
-- **Dashboard** – cloud backup status (snapshots, last backup), files, stored bytes, data in and out, latency,
-  and charts for bandwidth, latency, file count and transfers (15 min to 30 days).
-  The time range also sets the tiles: data in and out (with uploads and downloads) for that
-  range, and the files and stored bytes now with their change in it.
-  It updates in place every 2 seconds over server-sent events
-  (`/admin/api/stream`). The server stores metrics every 15 seconds, so the
-  charts gain a point every 15 seconds (the 1 hour view shows each one).
-  The **Device** filter shows one device instead of all: its traffic, latency
-  and transfers, and the files of its user. Per-device history starts with
-  the server version that added the filter.
-  The **Compression** tile and chart show how much space compression saves:
-  what the files take on the server against their size before compression,
-  and how many files are still waiting to be compressed. The **Stored size** chart
-  shows both sizes over time.
-- **Users** – create, disable, set read-only, set quota, reset keys, delete,
-  and ask a user for a new encryption passphrase (optionally with
-  re-encryption of all files). The column shows a pending request and how many
-  files still wait to be re-encrypted.
-- **Tokens** – create a sign-in token for a user (shown once), revoke tokens.
-- **Devices** (with the client version each one runs), **Volumes**,
-  [**Backups**](#backups) and **Transfers** (searchable by file name, with each
-  file's size, what was sent for it, and what compression saved).
-  A computer or phone that signs in again, also after a reinstall, keeps its
-  entry in Devices (the client sends a hash of the computer's or phone's ID);
-  signing out removes it from the list.
-- **Install clients** – copy-and-paste commands that download and install the
-  client on a new computer (see below).
-
-![Users page: create a user; role, status, files, usage, devices and encryption per user](docs/screenshots/admin-users.png)
-
-![Devices page: each signed-in computer and phone with its client version and latency](docs/screenshots/admin-devices.png)
-
-![Transfers page: every upload and download with device, path, size, sent, saved, duration and speed](docs/screenshots/admin-transfers.png)
 
 ## Client
 
