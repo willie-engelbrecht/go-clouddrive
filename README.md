@@ -361,9 +361,9 @@ they look like this:
 curl -fsSL -k --pinnedpubkey sha256//<pin> 'https://cloud.example.com:8443/install.sh' | sh
 ```
 
-```powershell
-# Windows (PowerShell)
-curl.exe -fsSL -k --pinnedpubkey sha256//<pin> -o "$env:TEMP\gocd-install.ps1" "https://cloud.example.com:8443/install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\gocd-install.ps1"
+```bat
+:: Windows (Command Prompt)
+curl.exe -fsSL -k --pinnedpubkey sha256//<pin> -o "%TEMP%\gocd-install.ps1" "https://cloud.example.com:8443/install.ps1" && powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\gocd-install.ps1"
 ```
 
 `--pinnedpubkey` makes curl accept only this server's key, so `-k` does not

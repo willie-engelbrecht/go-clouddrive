@@ -344,8 +344,6 @@ func (a *Admin) installPage(w http.ResponseWriter, r *http.Request) {
 		"ClientsDir":  in.ClientsDir,
 		"Fingerprint": strings.Join(fp, " "),
 		"Linux":       in.linuxCommand(base),
-		"WinPS": fmt.Sprintf(`curl.exe -fsSL %s-o "$env:TEMP\gocd-install.ps1" "%s/install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\gocd-install.ps1"`,
-			tls, base),
 		"WinCmd": fmt.Sprintf(`curl.exe -fsSL %s-o "%%TEMP%%\gocd-install.ps1" "%s/install.ps1" && powershell -NoProfile -ExecutionPolicy Bypass -File "%%TEMP%%\gocd-install.ps1"`,
 			tls, base),
 	})
