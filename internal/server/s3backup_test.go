@@ -666,6 +666,42 @@ func TestBackupsPage(t *testing.T) {
 		t.Errorf("the restore page: %s", page)
 	}
 
+	// While a backup runs, the page shows its progress and not how the last
+	// one ended; a page that followed it says how it ended.
+	waitBackup := func() string {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); srv.S3.Status().Job != ""; time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("the backup did not finish")
+			}
+		}
+		return srv.S3.Status().Err
+	}
+	time.Sleep(1100 * time.Millisecond)
+	s3.Fail = func(k string) bool { return strings.HasSuffix(k, "/database.enc") }
+	post("/admin/backups/s3/run")
+	if waitBackup() == "" || !strings.Contains(getBody(t, hc, hs.URL+"/admin/backups"), "failed:") {
+		t.Fatal("the failed backup is not shown")
+	}
+	time.Sleep(1100 * time.Millisecond)
+	gate := make(chan struct{})
+	s3.Fail = func(string) bool { <-gate; return false }
+	post("/admin/backups/s3/run")
+	page = getBody(t, hc, hs.URL+"/admin/backups")
+	if !strings.Contains(page, `data-running="backup"`) || !strings.Contains(page, `class="bar progress`) || strings.Contains(page, "failed:") {
+		t.Errorf("while backing up after a failed backup: %s", page)
+	}
+	close(gate)
+	if err := waitBackup(); err != "" {
+		t.Fatal(err)
+	}
+	if page = getBody(t, hc, hs.URL+"/admin/backups?followed=backup"); !strings.Contains(page, "The backup finished at") || strings.Contains(page, "failed:") {
+		t.Errorf("after following the backup: %s", page)
+	}
+	if page = getBody(t, hc, hs.URL+"/admin/backups"); strings.Contains(page, "The backup finished at") {
+		t.Error("the page says a backup finished without having followed it")
+	}
+
 	// Keeping the secrets, changing a setting: the last backup still counts.
 	// Another folder or key starts over.
 	post("/admin/backups/s3", "secret_key", "", "keep", "5", "schedule", "continuous")

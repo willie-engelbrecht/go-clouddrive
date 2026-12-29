@@ -34,6 +34,8 @@ type backupsPage struct {
 	LastOK  sql.NullTime
 	State   *backup.State // of the last backup, nil = none
 	Status  backup.Status
+	// Followed: the page followed a running backup, so it says how it ended.
+	Followed bool
 	// ...and what the form shows, which may have just been refused.
 	S3      *db.S3Backup
 	B2      bool
@@ -85,6 +87,7 @@ func (a *Admin) renderBackups(w http.ResponseWriter, r *http.Request, form *db.S
 		return
 	}
 	out.Status = a.S3.Status()
+	out.Followed = r.URL.Query().Get("followed") == "backup"
 	out.S3 = &db.S3Backup{Enabled: true, Schedule: "daily", DailyAt: 120, Folder: "go-clouddrive", Keep: 7, LimitGB: 10}
 	out.B2 = true
 	if saved != nil {
@@ -159,7 +162,7 @@ func (a *Admin) downloadBackup(w http.ResponseWriter, r *http.Request) {
 
 func (a *Admin) runS3(w http.ResponseWriter, r *http.Request) {
 	a.S3.Ask()
-	back(w, r, "/admin/backups", nil, "Backup started.")
+	back(w, r, "/admin/backups", nil, "") // the page shows the running backup
 }
 
 // saveS3 stores the cloud backup settings after testing them.

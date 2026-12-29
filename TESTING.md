@@ -24,7 +24,7 @@ databases and never touch `DB_NAME`.
 | Cloud backup per user | `TestS3BackupPerUser` | a user with Cloud backup unticked on the Users page is left out, with the shared folders they own; ticked again, their files are added; unticked, their files leave the bucket with the last kept snapshot that needs them |
 | Cloud restore | `TestS3Restore` | files return into `Restore dd-mm-yyyy` and decrypt on the client; a folder only; missing files are fetched; a whole server is restored into an empty one, which never backs up over the backups first |
 | Vault restore | `TestS3RestoreCopy`, `TestVaultRestore` | a vault returns as `Name (restored dd-mm-yyyy)` with its current keys, or with the snapshot's keys once deleted, for members who still exist; never a folder of it; a deleted shared folder returns the same way; on a client the copy unlocks with the current password and with the recovery key, and the old password is refused |
-| Backups page | `TestBackupsPage` | settings are tested before they are saved; a backup key is made and shown once; the secret key is never shown |
+| Backups page | `TestBackupsPage` | settings are tested before they are saved; a backup key is made and shown once; the secret key is never shown; a running backup shows a progress bar and hides how the last one ended; a page that followed it says it finished |
 | Resumable uploads | `TestResumableUpload`, `TestResumableUploadClient` | wrong offsets, early commits, conflicts and bad hashes are refused; an upload survives cut connections |
 | Ignore rules | `TestRules`, `TestIgnoreFile` | pattern matching; ignored files stay local until the rule is removed |
 | Bandwidth limits | `TestRateLimit` | the rate is kept; no limit means no delay |

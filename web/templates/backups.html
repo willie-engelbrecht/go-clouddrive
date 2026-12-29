@@ -12,8 +12,9 @@
   <h2>Cloud backup</h2>
   {{if .Data.Saved}}
   <div class="row">
-    {{if eq .Data.Status.Job "backup"}}<span class="badge" data-running>backing up</span>
-    <span>{{if .Data.Status.Total}}{{gb10 .Data.Status.Done}} of {{gb10 .Data.Status.Total}} uploaded{{else}}Preparing…{{end}}</span>
+    {{if eq .Data.Status.Job "backup"}}<span class="badge" data-running="backup">backing up</span>
+    {{with .Data.Status}}<div class="bar progress{{if not .Total}} busy{{end}}"><span style="width:{{pct .Done .Total}}%"></span></div>
+    <span>{{if .Total}}{{gb10 .Done}} of {{gb10 .Total}} uploaded ({{pct .Done .Total}}%){{else}}Preparing: listing the bucket and saving the database…{{end}}</span>{{end}}
     {{else if eq .Data.Status.Job "restore"}}<span class="badge" data-running>restoring</span> <a href="/admin/backups/restore">See the restore</a>
     {{else}}
     {{if .Data.Status.Err}}<span class="badge bad">failed</span>{{else if not .Data.Enabled}}<span class="badge">off</span>{{else if .Data.LastOK.Valid}}<span class="badge good">up to date</span>{{else}}<span class="badge">waiting for the first backup</span>{{end}}
@@ -24,9 +25,12 @@
     <form method="post" action="/admin/backups/s3/key" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost" type="submit">Show backup key</button></form>
     <a class="btn" href="/admin/backups/restore">Restore…</a>
   </div>
+  {{if ne .Data.Status.Job "backup"}}
+  {{if and .Data.Followed .Data.LastOK.Valid (not .Data.Status.Err)}}<p class="flash ok">The backup finished at {{datetime .Data.LastOK.Time}}.</p>{{end}}
   {{with .Data.Status.Err}}<p class="flash err">The backup at {{datetime $.Data.Status.ErrTime}} failed: {{.}}{{if $.Data.Enabled}}<br>The server tries again in 15 minutes.{{end}}</p>{{end}}
+  {{end}}
   {{with .Data.State}}
-  {{if .Missing}}<p class="flash err">{{.Missing}} stored files are missing or damaged on the server, so the last snapshot does not have them. The server log names them.</p>{{end}}
+  {{if and .Missing (ne $.Data.Status.Job "backup")}}<p class="flash err">{{.Missing}} stored files are missing or damaged on the server, so the last snapshot does not have them. The server log names them.</p>{{end}}
   <p>{{gb10 .Stored}}{{if gt $.Data.LimitGB 0.0}} of {{$.Data.LimitGB}} GB{{end}} stored. The last backup uploaded {{bytes .Uploaded}} in {{.Took}}.</p>
   <table>
     <thead><tr><th>Snapshot</th><th>Made</th><th class="num">Files</th><th class="num" title="The snapshot's files as stored in the bucket, without the database">Backup size</th><th class="num">Database</th><th class="num">Time to back up</th></tr></thead>

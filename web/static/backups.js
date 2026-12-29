@@ -22,9 +22,14 @@
     });
   }
   document.querySelectorAll("form").forEach((f) => f.addEventListener("input", () => { edited = true; }));
-  if (document.querySelector("[data-running]")) {
+  // While a backup runs, the page says so when it is done: followed=backup.
+  const running = document.querySelector("[data-running]");
+  if (running) {
     setTimeout(() => {
-      if (!edited) location.replace(location.pathname + location.search.replace(/[?&](ok|err)=[^&]*/g, ""));
+      if (edited) return;
+      const q = location.search.replace(/[?&](ok|err|followed)=[^&]*/g, "").replace(/^&/, "?");
+      const f = running.dataset.running === "backup" ? "followed=backup" : "";
+      location.replace(location.pathname + q + (f ? (q ? "&" : "?") + f : ""));
     }, 3000);
   }
 })();
