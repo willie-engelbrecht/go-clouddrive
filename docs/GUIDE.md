@@ -169,7 +169,8 @@ Open `https://<server>:8443/admin/` and sign in with `ADMIN_USER`.
   what the files take on the server against their size before compression,
   and how many files are still waiting to be compressed. The **Stored size** chart
   shows both sizes over time.
-- **Users** – create, disable, set read-only, set quota, reset keys, delete,
+- **Users** – create, disable, set read-only, set quota, turn the
+  [cloud backup](#which-users-are-backed-up) on or off, reset keys, delete,
   and ask a user for a new encryption passphrase (optionally with
   re-encryption of all files). The column shows a pending request and how many
   files still wait to be re-encrypted.
@@ -247,6 +248,25 @@ would go over it fails instead of costing money; it counts this server's
 folder only, in units of 10^9 bytes. Give every server its own **folder**: two
 servers with the same folder would delete each other's files. A folder made
 with another backup key is refused.
+
+#### Which users are backed up
+
+Every user is backed up to begin with. Untick **Cloud backup** for a user on
+the **Users** page to leave out their files, for example when they have too
+much data for a free 10 GB bucket. This covers their own files and the shared
+folders and vaults they own, which also count towards their quota. A shared
+folder owned by someone else is still backed up when this user puts files in
+it. The **Storage limit** then counts only the users who are backed up.
+
+The database in each snapshot still lists everyone, so only the file contents
+are left out. Their files already in the bucket are deleted when the last
+snapshot that needs them is removed. Ticking the box again uploads their files
+with the next backup.
+
+A restore of such a user's files restores nothing, and says how many files were
+not in the backup. After **Restore the whole server**, the server knows their
+files but has no contents for them, so they can't be downloaded. Their
+computers still have their own copies, so keep a backup of those another way.
 
 #### How snapshots work
 

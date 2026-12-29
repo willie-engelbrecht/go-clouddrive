@@ -24,15 +24,16 @@ type User struct {
 	HasRecovery  bool
 	OldKeyFiles  int64 // filled by ListUsers: files still waiting to be re-encrypted
 	KeyChange    string
+	CloudBackup  bool // the cloud backup includes the files of the spaces the user owns
 	passwordHash sql.NullString
 }
 
 const userCols = `id, username, role, disabled, read_only, quota_bytes, wrapped_master_key IS NOT NULL, created_at, password_hash, key_change_requested,
-	recovery_wrapped_master_key IS NOT NULL`
+	recovery_wrapped_master_key IS NOT NULL, s3_backup`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash, &u.KeyChange, &u.HasRecovery)
+	err := row.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash, &u.KeyChange, &u.HasRecovery, &u.CloudBackup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -90,7 +91,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
 	for rows.Next() {
 		u := &User{}
 		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.ReadOnly, &u.QuotaBytes, &u.HasKeys, &u.CreatedAt, &u.passwordHash,
-			&u.KeyChange, &u.HasRecovery, &u.UsedBytes, &u.FileCount, &u.DeviceCount, &u.OldKeyFiles); err != nil {
+			&u.KeyChange, &u.HasRecovery, &u.CloudBackup, &u.UsedBytes, &u.FileCount, &u.DeviceCount, &u.OldKeyFiles); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -98,8 +99,9 @@ func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateUser(ctx context.Context, id int64, role string, disabled, readOnly bool, quota int64) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE users SET role=?, disabled=?, read_only=?, quota_bytes=? WHERE id=?`, role, disabled, readOnly, quota, id)
+func (s *Store) UpdateUser(ctx context.Context, id int64, role string, disabled, readOnly, cloudBackup bool, quota int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET role=?, disabled=?, read_only=?, s3_backup=?, quota_bytes=? WHERE id=?`,
+		role, disabled, readOnly, cloudBackup, quota, id)
 	if err == nil && disabled {
 		_, err = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=?`, id)
 	}

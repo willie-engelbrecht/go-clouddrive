@@ -648,7 +648,7 @@ func (a *Admin) updateUser(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("you cannot disable or demote yourself")
 	}
 	if err == nil {
-		err = a.Store.UpdateUser(r.Context(), id, role, disabled, r.FormValue("read_only") != "", quota)
+		err = a.Store.UpdateUser(r.Context(), id, role, disabled, r.FormValue("read_only") != "", r.FormValue("s3_backup") != "", quota)
 	}
 	back(w, r, "/admin/users", err, "User updated.")
 }

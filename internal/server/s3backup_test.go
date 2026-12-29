@@ -247,6 +247,61 @@ func TestS3Backup(t *testing.T) {
 	}
 }
 
+// TestS3BackupPerUser checks that the cloud backup leaves out the files of
+// users who have it turned off, and of the shared folders they own.
+func TestS3BackupPerUser(t *testing.T) {
+	srv, hs := newTestServer(t)
+	srv.S3.DayOf = eachSecond
+	s3 := s3test.New(t)
+	ctx := context.Background()
+	bob := login(t, srv, hs, "bob")
+	carol := login(t, srv, hs, "carol")
+	bob.key, carol.key = gcrypto.NewKey(), gcrypto.NewKey()
+	bob.upload("bob.txt", 0, []byte("bob's"), 200)
+	carol.upload("carol.txt", 0, []byte("carol's"), 200)
+	cu, err := srv.Store.GetUserByName(ctx, "carol")
+	if err != nil || !cu.CloudBackup {
+		t.Fatalf("a new user is not backed up: %+v %v", cu, err)
+	}
+	sp, err := srv.Store.CreateShare(ctx, cu.ID, proto.CreateShareRequest{Name: "Carol's", WrappedKey: []byte("k"), Recovery: []byte("r")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := carol.space
+	carol.space = sp.ID
+	carol.upload("shared.txt", 0, []byte("shared"), 200)
+	carol.space = home
+	setBackup := func(on bool) {
+		t.Helper()
+		if err := srv.Store.UpdateUser(ctx, cu.ID, cu.Role, false, false, on, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setBackup(false)
+	cfg := newS3Config(s3)
+	st := s3Backup(t, srv, cfg)
+	if got := s3.Keys("srv1/files/"); len(got) != 1 || got[0] != blobKeyOf(t, srv, "bob.txt", "srv1") || st.Snapshots[0].Files != 1 {
+		t.Fatalf("with carol left out, the bucket has %v, state %+v", got, st)
+	}
+
+	// Turned on again, the next backup adds her files and her shared folder.
+	setBackup(true)
+	if st = s3Backup(t, srv, cfg); len(s3.Keys("srv1/files/")) != 3 || st.Snapshots[0].Files != 3 {
+		t.Fatalf("with carol back: %v, state %+v", s3.Keys("srv1/files/"), st)
+	}
+
+	// Turned off, her files go once no kept snapshot (2) needs them.
+	setBackup(false)
+	s3Backup(t, srv, cfg)
+	if n := len(s3.Keys("srv1/files/")); n != 3 {
+		t.Fatalf("files a kept snapshot needs were removed: %d left", n)
+	}
+	if st = s3Backup(t, srv, cfg); len(s3.Keys("srv1/files/")) != 1 || st.Snapshots[0].Files != 1 {
+		t.Fatalf("after two backups without carol: %v, state %+v", s3.Keys("srv1/files/"), st)
+	}
+}
+
 func volPath(t *testing.T, srv *server.Server) string {
 	vols, err := srv.Store.ListVolumes(context.Background())
 	if err != nil {

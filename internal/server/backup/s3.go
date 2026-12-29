@@ -847,16 +847,31 @@ func (s *S3) snapshotDB(ctx context.Context) (f *os.File, blobs []blob, err erro
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return nil, nil, err
 	}
-	err = eachBlob(ctx, tx, func(b blob) { blobs = append(blobs, b) })
+	err = eachBlob(ctx, tx, true, func(b blob) { blobs = append(blobs, b) })
 	return f, blobs, err
 }
 
-// eachBlob calls fn with every blob that is in use.
+// backedUp keeps the blobs of spaces whose owner has the cloud backup on,
+// and those no file refers to (yet).
+const backedUp = ` AND (
+	NOT EXISTS (SELECT 1 FROM files f WHERE f.blob_id=b.id)
+		AND NOT EXISTS (SELECT 1 FROM file_versions f WHERE f.blob_id=b.id)
+	OR EXISTS (SELECT 1 FROM files f JOIN spaces sp ON sp.id=f.space_id JOIN users u ON u.id=sp.owner_user_id
+		WHERE f.blob_id=b.id AND u.s3_backup)
+	OR EXISTS (SELECT 1 FROM file_versions f JOIN spaces sp ON sp.id=f.space_id JOIN users u ON u.id=sp.owner_user_id
+		WHERE f.blob_id=b.id AND u.s3_backup))`
+
+// eachBlob calls fn with every blob that is in use, or with only those the
+// cloud backup includes.
 func eachBlob(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, fn func(blob)) error {
-	rows, err := q.QueryContext(ctx, `SELECT b.id, b.volume_id, v.path, b.size, b.cipher_sha256
-		FROM blobs b JOIN volumes v ON v.id=b.volume_id WHERE b.deleted_at IS NULL`)
+}, onlyBackedUp bool, fn func(blob)) error {
+	query := `SELECT b.id, b.volume_id, v.path, b.size, b.cipher_sha256
+		FROM blobs b JOIN volumes v ON v.id=b.volume_id WHERE b.deleted_at IS NULL`
+	if onlyBackedUp {
+		query += backedUp
+	}
+	rows, err := q.QueryContext(ctx, query)
 	if err != nil {
 		return err
 	}

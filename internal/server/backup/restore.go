@@ -470,7 +470,7 @@ func (s *S3) RestoreMissing(ctx context.Context, cfg *db.S3Backup, snap string) 
 	}
 	var todo []blob
 	var all, notInBackup int
-	err = eachBlob(ctx, s.Store.DB, func(f blob) {
+	err = eachBlob(ctx, s.Store.DB, false, func(f blob) {
 		all++
 		if _, err := os.Stat(f.path); err == nil {
 			return

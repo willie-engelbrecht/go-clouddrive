@@ -311,9 +311,9 @@ func TestSyncAPI(t *testing.T) {
 	ctx := context.Background()
 	bu, _ := srv.Store.GetUserByName(ctx, "bob")
 	bob.key = gcrypto.NewKey()
-	srv.Store.UpdateUser(ctx, bu.ID, "user", false, true, 0)
+	srv.Store.UpdateUser(ctx, bu.ID, "user", false, true, true, 0)
 	bob.upload("x", 0, []byte("x"), 403)
-	srv.Store.UpdateUser(ctx, bu.ID, "user", false, false, 10)
+	srv.Store.UpdateUser(ctx, bu.ID, "user", false, false, true, 10)
 	bob.upload("x", 0, []byte("0123456789abc"), 507)
 	bob.upload("x", 0, []byte("0123"), 200)
 
